@@ -1,0 +1,111 @@
+diff -ru o/jne-shipment/includes/class-jne-api.php jne-shipment/includes/class-jne-api.php
+--- o/jne-shipment/includes/class-jne-api.php	2026-10-30 09:08:28.000000000 +0700
++++ jne-shipment/includes/class-jne-api.php	2026-11-04 13:51:15.246833600 +0700
+@@ -116,6 +116,34 @@
+ 	}
+ 
+ 	/**
++	 * Fixed extra fee (Rp) added on top of every JNE tariff shown to buyers
++	 * (WooCommerce > Settings > JNE Shipment > Biaya Tambahan).
++	 */
++	public static function get_extra_fee() {
++		return max( 0, (int) get_option( 'jne_shipment_extra_fee', 0 ) );
++	}
++
++	/**
++	 * Adds the extra fee to each price option returned by check_tariff().
++	 * The original JNE tariff is kept as price_jne, the fee as extra_fee.
++	 */
++	public static function apply_extra_fee( $prices ) {
++		if ( ! is_array( $prices ) ) {
++			return $prices;
++		}
++		$fee = self::get_extra_fee();
++		foreach ( $prices as $i => $price ) {
++			if ( ! is_array( $price ) || ! isset( $price['price'] ) ) {
++				continue;
++			}
++			$prices[ $i ]['price_jne'] = $price['price'];
++			$prices[ $i ]['extra_fee'] = $fee;
++			$prices[ $i ]['price']     = (string) ( (float) $price['price'] + $fee );
++		}
++		return $prices;
++	}
++
++	/**
+ 	 * Trace / track shipment by AWB (cnote number).
+ 	 */
+ 	public static function track_awb( $awb, $order_id = null ) {
+diff -ru o/jne-shipment/includes/class-jne-rest-api.php jne-shipment/includes/class-jne-rest-api.php
+--- o/jne-shipment/includes/class-jne-rest-api.php	2026-10-30 09:08:30.000000000 +0700
++++ jne-shipment/includes/class-jne-rest-api.php	2026-11-04 13:51:15.458397500 +0700
+@@ -107,7 +107,7 @@
+ 			return new WP_Error( $result->get_error_code(), $result->get_error_message(), array( 'status' => 400 ) );
+ 		}
+ 
+-		return rest_ensure_response( array( 'prices' => $result ) );
++		return rest_ensure_response( array( 'prices' => JNE_Shipment_Api::apply_extra_fee( $result ) ) );
+ 	}
+ 
+ 	public function get_tracking( $request ) {
+diff -ru o/jne-shipment/includes/class-jne-settings.php jne-shipment/includes/class-jne-settings.php
+--- o/jne-shipment/includes/class-jne-settings.php	2026-10-30 09:08:30.000000000 +0700
++++ jne-shipment/includes/class-jne-settings.php	2026-11-04 13:51:15.131309300 +0700
+@@ -106,6 +106,24 @@
+ 			array( 'type' => 'sectionend', 'id' => 'jne_shipment_general' ),
+ 
+ 			array(
++				'title' => __( 'Biaya Tambahan Ongkir', 'jne-shipment' ),
++				'type'  => 'title',
++				'desc'  => __( 'Nominal tetap yang ditambahkan ke setiap tarif layanan JNE (checkout web & REST API tarif untuk app). Pembeli melihat satu angka ongkir yang sudah termasuk biaya ini.', 'jne-shipment' ),
++				'id'    => 'jne_shipment_extra_fee_info',
++			),
++			array(
++				'title'             => __( 'Biaya Tambahan (Rp)', 'jne-shipment' ),
++				'id'                => 'jne_shipment_extra_fee',
++				'type'              => 'number',
++				'default'           => 0,
++				'css'               => 'width:150px;',
++				'custom_attributes' => array( 'min' => 0, 'step' => 1 ),
++				'desc'              => __( 'Mis. 2000 = ongkir JNE + Rp 2.000 per order. Isi 0 untuk menonaktifkan.', 'jne-shipment' ),
++				'desc_tip'          => true,
++			),
++			array( 'type' => 'sectionend', 'id' => 'jne_shipment_extra_fee_info' ),
++
++			array(
+ 				'title' => __( 'Data Pengirim (Pickup / Shipper)', 'jne-shipment' ),
+ 				'type'  => 'title',
+ 				'desc'  => __( 'Dipakai saat membuat resi (API Pickup/Cashless). Semua kolom wajib menurut JNE. Kolom kosong memakai alamat toko di WooCommerce > Settings > General, kecuali Telepon yang wajib diisi di sini.', 'jne-shipment' ),
+diff -ru o/jne-shipment/includes/class-jne-shipping-method.php jne-shipment/includes/class-jne-shipping-method.php
+--- o/jne-shipment/includes/class-jne-shipping-method.php	2026-10-30 09:08:30.000000000 +0700
++++ jne-shipment/includes/class-jne-shipping-method.php	2026-11-04 13:51:15.362830700 +0700
+@@ -210,7 +210,7 @@
+ 			$rate = array(
+ 				'id'      => $this->id . $this->instance_id . '_' . sanitize_title( $price_option['service_code'] ),
+ 				'label'   => sprintf('%s - %s (%s %s)', $this->title, $service, $etd, $unit),
+-				'cost'    => floatval( $price_option['price'] ),
++				'cost'    => floatval( $price_option['price'] ) + JNE_Shipment_Api::get_extra_fee(),
+ 				'package' => $package,
+ 				'meta_data' => array(
+ 					'jne_service_code' => $price_option['service_code'],
+diff -ru o/jne-shipment/jne-shipment.php jne-shipment/jne-shipment.php
+--- o/jne-shipment/jne-shipment.php	2026-10-30 09:15:26.000000000 +0700
++++ jne-shipment/jne-shipment.php	2026-11-04 13:51:26.927172300 +0700
+@@ -3,7 +3,7 @@
+  * Plugin Name: JNE Shipment for WooCommerce
+  * Plugin URI: https://appapp.id
+  * Description: Integrasi JNE (Cek Tarif, Tracking, Generate AWB) untuk WooCommerce. Konfigurasi via WooCommerce Settings, log global & per-order, auto update status via cron queue, dan dukungan REST API.
+- * Version: 1.1.10
++ * Version: 1.1.11
+  * Author: Appapp.id
+  * Text Domain: jne-shipment
+  * Domain Path: /languages
+@@ -16,7 +16,7 @@
+ 	exit;
+ }
+ 
+-define( 'JNE_SHIPMENT_VERSION', '1.1.10' );
++define( 'JNE_SHIPMENT_VERSION', '1.1.11' );
+ define( 'JNE_SHIPMENT_FILE', __FILE__ );
+ define( 'JNE_SHIPMENT_PATH', plugin_dir_path( __FILE__ ) );
+ define( 'JNE_SHIPMENT_URL', plugin_dir_url( __FILE__ ) );

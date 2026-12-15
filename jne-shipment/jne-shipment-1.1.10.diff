@@ -1,0 +1,42 @@
+diff -ru o/jne-shipment/includes/class-jne-order-meta.php jne-shipment/includes/class-jne-order-meta.php
+--- o/jne-shipment/includes/class-jne-order-meta.php	2026-10-30 09:08:54.000000000 +0700
++++ jne-shipment/includes/class-jne-order-meta.php	2026-10-30 09:15:15.506136100 +0700
+@@ -82,14 +82,15 @@
+ 
+ 	/**
+ 	 * "Kirim JNE" (truck icon) button in the Actions column of the
+-	 * WooCommerce order list (legacy & HPOS), for orders without an AWB yet.
++	 * WooCommerce order list (legacy & HPOS), only for orders shipped with
++	 * JNE that have no AWB yet.
+ 	 * All shipment data is taken from the order (see JNE_Shipment_Order_Data).
+ 	 */
+ 	public function add_list_ship_action( $actions, $order ) {
+ 		if ( ! $order instanceof WC_Order || ! current_user_can( 'manage_woocommerce' ) ) {
+ 			return $actions;
+ 		}
+-		if ( $order->get_meta( '_jne_awb' ) ) {
++		if ( $order->get_meta( '_jne_awb' ) || ! JNE_Shipment_Order_Data::get_jne_shipping_item( $order ) ) {
+ 			return $actions;
+ 		}
+ 		$excluded = array( 'pending', 'cancelled', 'refunded', 'failed', 'checkout-draft', 'completed', 'jne-shipping', 'jne-delivered', 'trash' );
+diff -ru o/jne-shipment/jne-shipment.php jne-shipment/jne-shipment.php
+--- o/jne-shipment/jne-shipment.php	2026-10-30 09:09:00.000000000 +0700
++++ jne-shipment/jne-shipment.php	2026-10-30 09:15:26.100062600 +0700
+@@ -3,7 +3,7 @@
+  * Plugin Name: JNE Shipment for WooCommerce
+  * Plugin URI: https://appapp.id
+  * Description: Integrasi JNE (Cek Tarif, Tracking, Generate AWB) untuk WooCommerce. Konfigurasi via WooCommerce Settings, log global & per-order, auto update status via cron queue, dan dukungan REST API.
+- * Version: 1.1.9
++ * Version: 1.1.10
+  * Author: Appapp.id
+  * Text Domain: jne-shipment
+  * Domain Path: /languages
+@@ -16,7 +16,7 @@
+ 	exit;
+ }
+ 
+-define( 'JNE_SHIPMENT_VERSION', '1.1.9' );
++define( 'JNE_SHIPMENT_VERSION', '1.1.10' );
+ define( 'JNE_SHIPMENT_FILE', __FILE__ );
+ define( 'JNE_SHIPMENT_PATH', plugin_dir_path( __FILE__ ) );
+ define( 'JNE_SHIPMENT_URL', plugin_dir_url( __FILE__ ) );

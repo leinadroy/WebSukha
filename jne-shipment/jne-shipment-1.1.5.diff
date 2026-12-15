@@ -1,0 +1,131 @@
+diff -ru jne-shipment/includes/class-jne-order-data.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z115/jne-shipment/includes/class-jne-order-data.php
+--- jne-shipment/includes/class-jne-order-data.php	2026-10-27 01:54:08.000000000 +0700
++++ jne-shipment/includes/class-jne-order-data.php	2026-10-27 02:29:07.626451400 +0700
+@@ -256,8 +256,14 @@
+ 		);
+ 
+ 		// Pickup time from settings (HH:MM); falls back to the current time.
++		// When today's pickup time has already passed, schedule tomorrow so
++		// JNE never receives a pickup in the past.
++		$now                    = time();
+ 		$pickup_time            = trim( (string) get_option( 'jne_shipment_shipper_pickup_time', '' ) );
+-		$shipper['pickup_time'] = preg_match( '/^([01]\d|2[0-3]):[0-5]\d/', $pickup_time ) ? substr( $pickup_time, 0, 5 ) : wp_date( 'H:i' );
++		$shipper['pickup_time'] = preg_match( '/^([01]\d|2[0-3]):[0-5]\d/', $pickup_time ) ? substr( $pickup_time, 0, 5 ) : wp_date( 'H:i', $now );
++		$shipper['pickup_date'] = $shipper['pickup_time'] < wp_date( 'H:i', $now )
++			? wp_date( 'd-m-Y', $now + DAY_IN_SECONDS )
++			: wp_date( 'd-m-Y', $now );
+ 
+ 		$fallbacks = array(
+ 			'name'     => get_bloginfo( 'name' ),
+@@ -309,7 +315,7 @@
+ 
+ 		$args = array(
+ 			'PICKUP_NAME'      => $shipper['name'],
+-			'PICKUP_DATE'      => wp_date( 'd-m-Y' ),
++			'PICKUP_DATE'      => $shipper['pickup_date'],
+ 			'PICKUP_TIME'      => $shipper['pickup_time'],
+ 			'PICKUP_PIC'       => $shipper['name'],
+ 			'PICKUP_PIC_PHONE' => $shipper_phone,
+@@ -323,7 +329,7 @@
+ 			'ORDER_ID'         => substr( (string) $order->get_order_number(), 0, 8 ) . '-' . time(),
+ 			'SHIPPER_NAME'     => $shipper['name'],
+ 			'SHIPPER_ADDR1'    => $shipper_lines[0],
+-			'SHIPPER_ADDR2'    => $shipper_lines[0],
++			'SHIPPER_ADDR2'    => self::second_line( $shipper_lines ),
+ 			'SHIPPER_ADDR3'    => $shipper_lines[2],
+ 			'SHIPPER_CITY'     => self::short_city( $shipper['city'] ),
+ 			'SHIPPER_ZIP'      => self::clean_zip( $shipper['zip'] ),
+@@ -333,7 +339,7 @@
+ 			'SHIPPER_PHONE'    => $shipper_phone,
+ 			'RECEIVER_NAME'    => $receiver_name,
+ 			'RECEIVER_ADDR1'   => $receiver_lines[0],
+-			'RECEIVER_ADDR2'   =>  $receiver_lines[0],
++			'RECEIVER_ADDR2'   => self::second_line( $receiver_lines ),
+ 			'RECEIVER_ADDR3'   => $receiver_lines[2],
+ 			'RECEIVER_CITY'    => self::short_city( $receiver['city'] ),
+ 			'RECEIVER_ZIP'     => self::clean_zip( $receiver['postcode'] ),
+@@ -344,7 +350,7 @@
+ 			'ORIGIN_CODE'      => $origin,
+ 			'DESTINATION_CODE' => $data['destination_code'],
+ 			'SERVICE_CODE'     => $data['service_code'],
+-			'WEIGHT'           => (int)self::normalize_weight( $data['weight'] ),
++			'WEIGHT'           => (int) ceil( self::normalize_weight( $data['weight'] ) ), // JNE bills per started kg.
+ 			'QTY'              => (int)max( 1, (int) $order->get_item_count() ),
+ 			'GOODS_DESC'       => self::goods_description( $order ),
+ 			'GOODS_AMOUNT'     => (int)max( 1, (int) round( (float) $order->get_total() - (float) $order->get_shipping_total() ) ),
+@@ -453,6 +459,15 @@
+ 	}
+ 
+ 	/**
++	 * ADDR2 value for a split address: the real second line when the
++	 * address needed one, otherwise line 1 again (the shape JNE already
++	 * accepted for short addresses).
++	 */
++	public static function second_line( $lines ) {
++		return '' !== $lines[1] && '-' !== $lines[1] ? $lines[1] : $lines[0];
++	}
++
++	/**
+ 	 * JNE allows only 20 chars for city: strip the "Kota/Kabupaten
+ 	 * Administrasi" prefixes before truncating (e.g. "Administrasi Jakarta
+ 	 * Timur" -> "Jakarta Timur").
+diff -ru jne-shipment/jne-shipment.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z115/jne-shipment/jne-shipment.php
+--- jne-shipment/jne-shipment.php	2026-10-27 01:54:20.000000000 +0700
++++ jne-shipment/jne-shipment.php	2026-10-27 02:28:16.431931900 +0700
+@@ -3,7 +3,7 @@
+  * Plugin Name: JNE Shipment for WooCommerce
+  * Plugin URI: https://appapp.id
+  * Description: Integrasi JNE (Cek Tarif, Tracking, Generate AWB) untuk WooCommerce. Konfigurasi via WooCommerce Settings, log global & per-order, auto update status via cron queue, dan dukungan REST API.
+- * Version: 1.1.4
++ * Version: 1.1.5
+  * Author: Appapp.id
+  * Text Domain: jne-shipment
+  * Domain Path: /languages
+@@ -16,7 +16,7 @@
+ 	exit;
+ }
+ 
+-define( 'JNE_SHIPMENT_VERSION', '1.1.4' );
++define( 'JNE_SHIPMENT_VERSION', '1.1.5' );
+ define( 'JNE_SHIPMENT_FILE', __FILE__ );
+ define( 'JNE_SHIPMENT_PATH', plugin_dir_path( __FILE__ ) );
+ define( 'JNE_SHIPMENT_URL', plugin_dir_url( __FILE__ ) );
+@@ -117,37 +117,3 @@
+ 		}
+ 	}
+ );
+-
+-add_filter( 'woocommerce_package_rates', 'log_available_shipping_methods', 10, 2 );
+-
+-function log_available_shipping_methods( $rates, $package ) {
+-    // 1. Ambil data penting dari session/order saat ini
+-    $destination = $package['destination']; // Negara, Provinsi, Kota, Kode Pos
+-    $cart_total  = $package['contents_cost']; // Total belanjaan
+-    
+-    // 2. Format pesan log yang ingin dicatat
+-    $log_data  = "\n=== LOG SHIPPING METHODS FOR CURRENT SESSION ===" . PHP_EOL;
+-    $log_data .= "Tujuan: " . $destination['city'] . ", " . $destination['state'] . " " . $destination['postcode'] . PHP_EOL;
+-    $log_data .= "Total Belanja: " . $cart_total . PHP_EOL;
+-    $log_data .= "Daftar Ekspedisi Tersedia:" . PHP_EOL;
+-
+-    if ( ! empty( $rates ) ) {
+-        foreach ( $rates as $rate_id => $rate ) {
+-            $log_data .= sprintf(
+-                "- ID: %s | Label: %s | Biaya: %s\n",
+-                $rate->get_id(),
+-                $rate->get_label(),
+-                $rate->get_cost()
+-            );
+-        }
+-    } else {
+-        $log_data .= "- Tidak ada opsi pengiriman yang tersedia.\n";
+-    }
+-
+-    // 3. Catat ke WooCommerce Logger
+-    $logger  = wc_get_logger();
+-    $context = array( 'source' => 'shipping-session-log' );
+-    $logger->info( $log_data, $context );
+-
+-    return $rates; // Kembalikan $rates agar checkout/cart tetap berjalan normal
+-}
+\ No newline at end of file

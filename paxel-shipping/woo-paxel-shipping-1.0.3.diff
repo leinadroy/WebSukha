@@ -1,0 +1,2208 @@
+diff -ru o/woo-paxel-shipping/admin/setting-page.php woo-paxel-shipping/admin/setting-page.php
+--- o/woo-paxel-shipping/admin/setting-page.php	2026-11-04 14:01:50.000000000 +0700
++++ woo-paxel-shipping/admin/setting-page.php	2026-11-04 14:07:13.625962300 +0700
+@@ -17,6 +17,13 @@
+     register_setting('paxel_shipping_settings_group', 'appapp_paxel_base_url');
+     register_setting('paxel_shipping_settings_group', 'appapp_paxel_shipped_auto');
+     register_setting('paxel_shipping_settings_group', 'appapp_paxel_shipping_cancel_auto');
++    register_setting('paxel_shipping_settings_group', 'appapp_paxel_extra_fee', [
++        'type'              => 'integer',
++        'default'           => 0,
++        'sanitize_callback' => function ($value) {
++            return max(0, (int) $value);
++        },
++    ]);
+ });
+ 
+ // Cek agar shipped_auto dan shipping_cancel_auto tidak boleh sama
+@@ -163,6 +170,17 @@
+                         </select>
+                     </td>
+                 </tr>
++                <tr>
++                    <th scope="row">
++                        <label for="appapp_paxel_extra_fee">Biaya Tambahan (Rp)</label>
++                    </th>
++                    <td>
++                        <input type="number" id="appapp_paxel_extra_fee" name="appapp_paxel_extra_fee"
++                            value="<?php echo esc_attr(paxel_extra_fee()); ?>"
++                            min="0" step="1" style="width:150px;" />
++                        <p class="description">Nominal tetap yang ditambahkan ke setiap tarif layanan Paxel. Pembeli melihat satu angka ongkir yang sudah termasuk biaya ini. Mis. 2000 = ongkir Paxel + Rp 2.000. Isi 0 untuk menonaktifkan.</p>
++                    </td>
++                </tr>
+             </table>
+ 
+             <?php submit_button(); ?>
+diff -ru o/woo-paxel-shipping/method/class-amplop-method.php woo-paxel-shipping/method/class-amplop-method.php
+--- o/woo-paxel-shipping/method/class-amplop-method.php	2026-11-04 14:01:20.000000000 +0700
++++ woo-paxel-shipping/method/class-amplop-method.php	2026-11-04 14:07:24.465778200 +0700
+@@ -1,171 +1,171 @@
+-<?php
+-// namespace WooPaxelShipping\Method;
+-
+-if (! defined('ABSPATH')) {
+-    exit; // Exit if accessed directly
+-}
+-
+-if (! class_exists('WC_Shipping_Method')) {
+-    return;
+-}
+-
+-
+-class WC_Paxel_Amplop_Shipping_Method extends WC_Shipping_Method
+-{
+-
+-
+-    protected $service_name = "PAXEL AMPLOP";
+-    public function __construct($instance_id = 0)
+-    {
+-        parent::__construct($instance_id);
+-        $this->id                 = 'appapp_paxel_amplop_shipping';
+-        $this->method_title       = __('Paxel Amplop Shipping', 'woo-paxel-shipping');
+-        $this->method_description = __('Paxel Amplop Shipping Method', 'woo-paxel-shipping');
+-        $this->enabled            = "yes";
+-        $this->title              = __('Paxel Amplop Shipping', 'woo-paxel-shipping');
+-
+-        $this->supports = array(
+-            'shipping-zones',
+-            'instance-settings',
+-            'instance-settings-modal',
+-        );
+-        
+-        $this->init();
+-    }
+-
+-    /**
+-     * Initialize settings
+-     */
+-    public function init()
+-    {
+-        // Load the settings API
+-        $this->init_form_fields();
+-        $this->init_settings();
+-
+-        // Save settings in admin if you have any defined
+-        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
+-    }
+-
+-    /**
+-     * Define settings field for this shipping
+-     */
+-    public function init_form_fields()
+-    {
+-        $this->form_fields = array(
+-            'enabled' => array(
+-                'title'   => __('Enable', 'woo-paxel-shipping'),
+-                'type'    => 'checkbox',
+-                'label'   => __('Enable Paxel Amplop Shipping', 'woo-paxel-shipping'),
+-                'default' => 'yes'
+-            ),
+-            'title' => array(
+-                'title'       => __('Method Title', 'woo-paxel-shipping'),
+-                'type'        => 'text',
+-                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
+-                'default'     => __('Paxel Amplop Shipping', 'woo-paxel-shipping')
+-            )
+-        );
+-    }
+-
+-    /**
+-     * Calculate shipping cost
+-     */
+-    public function calculate_shipping($package = array())
+-    {
+-
+-        $is_ok = PaxelApi::check_limit($package, $this->service_name);
+-
+-        if(!$is_ok){
+-            return null;
+-        }
+-
+-        $store_countr_state = get_option('woocommerce_default_country');
+-        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
+-
+-        $store_states = WC()->countries->get_states($store_country_code);
+-
+-        // Get store address from WooCommerce settings
+-        $store_address = array(
+-            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
+-            'city'      => get_option('woocommerce_store_city'),
+-            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
+-            'zip_code'  => get_option('woocommerce_store_postcode'),
+-            'district' => get_option('woocommerce_store_district'),
+-            'village' => get_option('woocommerce_store_village')
+-        );
+-
+-        $district = WC()->session->get('shipping_district');
+-
+-        $village = WC()->session->get('shipping_village');
+-
+-        $dest_states = WC()->countries->get_states($package['destination']['country']);
+-        // Get destination address from $package (samakan struktur)
+-        $destination = array(
+-            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
+-            'city'     => $package['destination']['city'] ?? '',
+-            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
+-            'zip_code' => $package['destination']['postcode'] ?? '',
+-            'district' => $district, // optional, bisa dikosongkan
+-            'village'  => $village,  // optional
+-        );
+-
+-        // =====================
+-        // Hitung total weight & dimension
+-        // =====================
+-        $total_weight = 0;
+-        $total_length = $total_width = $total_height = 0;
+-
+-        foreach ($package['contents'] as $item) {
+-            /** @var WC_Product $product */
+-            $product = $item['data'];
+-            $qty     = $item['quantity'];
+-
+-            // weight
+-            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
+-            $total_weight += $weight * $qty;
+-
+-            // dimension
+-            $length = floatval($product->get_length());
+-            $width  = floatval($product->get_width());
+-            $height = floatval($product->get_height());
+-
+-            // untuk kesederhanaan → ambil dimensi terbesar
+-            $total_length = $length;
+-            $total_width  = $width;
+-            $total_height = $height;
+-        }
+-
+-        // Format dimension "PxLxT"
+-        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
+-
+-        // =====================
+-        // Panggil API Paxel
+-        // =====================
+-        $rate_check = PaxelApi::check_rate(
+-            $store_address,
+-            $destination,
+-            $this->service_name,
+-            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
+-            $dimension_total ?: "10x10x10"
+-        );
+-
+-
+-        if($rate_check == false){
+-            return null;
+-        }
+-
+-        WC()->session->set('paxel_time_detail', $rate_check['time_detail']);
+-
+-        $cost = $rate_check['fixed_price'] ?? 0;
+-
+-        $rate = array(
+-            'id'    => $this->id,
+-            'label' => $this->title,
+-            'cost'  => $cost,
+-            'calc_tax' => 'per_order'
+-        );
+-
+-        // Register the rate
+-        $this->add_rate($rate);
+-    }
+-}
++<?php
++// namespace WooPaxelShipping\Method;
++
++if (! defined('ABSPATH')) {
++    exit; // Exit if accessed directly
++}
++
++if (! class_exists('WC_Shipping_Method')) {
++    return;
++}
++
++
++class WC_Paxel_Amplop_Shipping_Method extends WC_Shipping_Method
++{
++
++
++    protected $service_name = "PAXEL AMPLOP";
++    public function __construct($instance_id = 0)
++    {
++        parent::__construct($instance_id);
++        $this->id                 = 'appapp_paxel_amplop_shipping';
++        $this->method_title       = __('Paxel Amplop Shipping', 'woo-paxel-shipping');
++        $this->method_description = __('Paxel Amplop Shipping Method', 'woo-paxel-shipping');
++        $this->enabled            = "yes";
++        $this->title              = __('Paxel Amplop Shipping', 'woo-paxel-shipping');
++
++        $this->supports = array(
++            'shipping-zones',
++            'instance-settings',
++            'instance-settings-modal',
++        );
++        
++        $this->init();
++    }
++
++    /**
++     * Initialize settings
++     */
++    public function init()
++    {
++        // Load the settings API
++        $this->init_form_fields();
++        $this->init_settings();
++
++        // Save settings in admin if you have any defined
++        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
++    }
++
++    /**
++     * Define settings field for this shipping
++     */
++    public function init_form_fields()
++    {
++        $this->form_fields = array(
++            'enabled' => array(
++                'title'   => __('Enable', 'woo-paxel-shipping'),
++                'type'    => 'checkbox',
++                'label'   => __('Enable Paxel Amplop Shipping', 'woo-paxel-shipping'),
++                'default' => 'yes'
++            ),
++            'title' => array(
++                'title'       => __('Method Title', 'woo-paxel-shipping'),
++                'type'        => 'text',
++                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
++                'default'     => __('Paxel Amplop Shipping', 'woo-paxel-shipping')
++            )
++        );
++    }
++
++    /**
++     * Calculate shipping cost
++     */
++    public function calculate_shipping($package = array())
++    {
++
++        $is_ok = PaxelApi::check_limit($package, $this->service_name);
++
++        if(!$is_ok){
++            return null;
++        }
++
++        $store_countr_state = get_option('woocommerce_default_country');
++        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
++
++        $store_states = WC()->countries->get_states($store_country_code);
++
++        // Get store address from WooCommerce settings
++        $store_address = array(
++            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
++            'city'      => get_option('woocommerce_store_city'),
++            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
++            'zip_code'  => get_option('woocommerce_store_postcode'),
++            'district' => get_option('woocommerce_store_district'),
++            'village' => get_option('woocommerce_store_village')
++        );
++
++        $district = WC()->session->get('shipping_district');
++
++        $village = WC()->session->get('shipping_village');
++
++        $dest_states = WC()->countries->get_states($package['destination']['country']);
++        // Get destination address from $package (samakan struktur)
++        $destination = array(
++            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
++            'city'     => $package['destination']['city'] ?? '',
++            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
++            'zip_code' => $package['destination']['postcode'] ?? '',
++            'district' => $district, // optional, bisa dikosongkan
++            'village'  => $village,  // optional
++        );
++
++        // =====================
++        // Hitung total weight & dimension
++        // =====================
++        $total_weight = 0;
++        $total_length = $total_width = $total_height = 0;
++
++        foreach ($package['contents'] as $item) {
++            /** @var WC_Product $product */
++            $product = $item['data'];
++            $qty     = $item['quantity'];
++
++            // weight
++            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
++            $total_weight += $weight * $qty;
++
++            // dimension
++            $length = floatval($product->get_length());
++            $width  = floatval($product->get_width());
++            $height = floatval($product->get_height());
++
++            // untuk kesederhanaan → ambil dimensi terbesar
++            $total_length = $length;
++            $total_width  = $width;
++            $total_height = $height;
++        }
++
++        // Format dimension "PxLxT"
++        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
++
++        // =====================
++        // Panggil API Paxel
++        // =====================
++        $rate_check = PaxelApi::check_rate(
++            $store_address,
++            $destination,
++            $this->service_name,
++            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
++            $dimension_total ?: "10x10x10"
++        );
++
++
++        if($rate_check == false){
++            return null;
++        }
++
++        WC()->session->set('paxel_time_detail', $rate_check['time_detail']);
++
++        $cost = ($rate_check['fixed_price'] ?? 0) + paxel_extra_fee();
++
++        $rate = array(
++            'id'    => $this->id,
++            'label' => $this->title,
++            'cost'  => $cost,
++            'calc_tax' => 'per_order'
++        );
++
++        // Register the rate
++        $this->add_rate($rate);
++    }
++}
+diff -ru o/woo-paxel-shipping/method/class-instant-method.php woo-paxel-shipping/method/class-instant-method.php
+--- o/woo-paxel-shipping/method/class-instant-method.php	2026-11-04 14:01:20.000000000 +0700
++++ woo-paxel-shipping/method/class-instant-method.php	2026-11-04 14:07:24.505298000 +0700
+@@ -1,175 +1,175 @@
+-<?php
+-// namespace WooPaxelShipping\Method;
+-
+-if (! defined('ABSPATH')) {
+-    exit; // Exit if accessed directly
+-}
+-
+-if (! class_exists('WC_Shipping_Method')) {
+-    return;
+-}
+-
+-use Automattic\WooCommerce\Blocks\Package;
+-use Automattic\WooCommerce\Blocks\Domain\Services\CheckoutFields;
+-
+-class WC_Paxel_Instant_Shipping_Method extends WC_Shipping_Method
+-{
+-
+-
+-    protected $service_name = "INSTANT";
+-
+-    public function __construct($instance_id = 0)
+-    {
+-        parent::__construct($instance_id);
+-        $this->id                 = 'appapp_paxel_instant_shipping';
+-        $this->method_title       = __('Paxel Instant Shipping', 'woo-paxel-shipping');
+-        $this->method_description = __('Paxel Instant Shipping Method', 'woo-paxel-shipping');
+-        $this->enabled            = "yes";
+-
+-
+-        $this->title              = __('Paxel Instant Shipping', 'woo-paxel-shipping');
+-
+-        $this->supports = array(
+-            'shipping-zones',
+-            'instance-settings',
+-            'instance-settings-modal',
+-        );
+-
+-        $this->init();
+-    }
+-
+-    /**
+-     * Initialize settings
+-     */
+-    public function init()
+-    {
+-        // Load the settings API
+-        $this->init_form_fields();
+-        $this->init_settings();
+-
+-        // Save settings in admin if you have any defined
+-        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
+-    }
+-
+-    /**
+-     * Define settings field for this shipping
+-     */
+-    public function init_form_fields()
+-    {
+-        $this->form_fields = array(
+-            'enabled' => array(
+-                'title'   => __('Enable', 'woo-paxel-shipping'),
+-                'type'    => 'checkbox',
+-                'label'   => __('Enable Instant Shipping', 'woo-paxel-shipping'),
+-                'default' => 'yes'
+-            ),
+-            'title' => array(
+-                'title'       => __('Method Title', 'woo-paxel-shipping'),
+-                'type'        => 'text',
+-                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
+-                'default'     => __('Instant Shipping', 'woo-paxel-shipping')
+-            )
+-        );
+-    }
+-
+-    /**
+-     * Calculate shipping cost
+-     */
+-    public function calculate_shipping($package = array())
+-    {
+-
+-        $is_ok = PaxelApi::check_limit($package, $this->service_name);
+-
+-        if(!$is_ok){
+-            return null;
+-        }
+-
+-        $store_countr_state = get_option('woocommerce_default_country');
+-        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
+-
+-        $store_states = WC()->countries->get_states($store_country_code);
+-
+-        // Get store address from WooCommerce settings
+-        $store_address = array(
+-            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
+-            'city'      => get_option('woocommerce_store_city'),
+-            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
+-            'zip_code'  => get_option('woocommerce_store_postcode'),
+-            'district' => get_option('woocommerce_store_district'),
+-            'village' => get_option('woocommerce_store_village')
+-        );
+-
+-        $district = WC()->session->get('shipping_district');
+-
+-        $village = WC()->session->get('shipping_village');
+-
+-        $dest_states = WC()->countries->get_states($package['destination']['country']);
+-        // Get destination address from $package (samakan struktur)
+-        $destination = array(
+-            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
+-            'city'     => $package['destination']['city'] ?? '',
+-            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
+-            'zip_code' => $package['destination']['postcode'] ?? '',
+-            'district' => $district, // optional, bisa dikosongkan
+-            'village'  => $village,  // optional
+-        );
+-
+-       // =====================
+-        // Hitung total weight & dimension
+-        // =====================
+-        $total_weight = 0;
+-        $total_length = $total_width = $total_height = 0;
+-
+-        foreach ($package['contents'] as $item) {
+-            /** @var WC_Product $product */
+-            $product = $item['data'];
+-            $qty     = $item['quantity'];
+-
+-            // weight
+-            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
+-            $total_weight += $weight * $qty;
+-
+-            // dimension
+-            $length = floatval($product->get_length());
+-            $width  = floatval($product->get_width());
+-            $height = floatval($product->get_height());
+-
+-            // untuk kesederhanaan → ambil dimensi terbesar
+-            $total_length = $length;
+-            $total_width  = $width;
+-            $total_height = $height;
+-        }
+-
+-        // Format dimension "PxLxT"
+-        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
+-
+-
+-        // =====================
+-        // Panggil API Paxel
+-        // =====================
+-        $rate_check = PaxelApi::check_rate(
+-            $store_address,
+-            $destination,
+-            $this->service_name,
+-            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
+-            $dimension_total ?: "10x10x10"
+-        );
+-
+-
+-        if($rate_check == false){
+-            return null;
+-        }
+-
+-        $cost = $rate_check['fixed_price'] ?? 0;
+-
+-        $rate = array(
+-            'id'    => $this->id,
+-            'label' => $this->title,
+-            'cost'  => $cost,
+-            'calc_tax' => 'per_order'
+-        );
+-
+-        // Register the rate
+-        $this->add_rate($rate);
+-    }
+-}
++<?php
++// namespace WooPaxelShipping\Method;
++
++if (! defined('ABSPATH')) {
++    exit; // Exit if accessed directly
++}
++
++if (! class_exists('WC_Shipping_Method')) {
++    return;
++}
++
++use Automattic\WooCommerce\Blocks\Package;
++use Automattic\WooCommerce\Blocks\Domain\Services\CheckoutFields;
++
++class WC_Paxel_Instant_Shipping_Method extends WC_Shipping_Method
++{
++
++
++    protected $service_name = "INSTANT";
++
++    public function __construct($instance_id = 0)
++    {
++        parent::__construct($instance_id);
++        $this->id                 = 'appapp_paxel_instant_shipping';
++        $this->method_title       = __('Paxel Instant Shipping', 'woo-paxel-shipping');
++        $this->method_description = __('Paxel Instant Shipping Method', 'woo-paxel-shipping');
++        $this->enabled            = "yes";
++
++
++        $this->title              = __('Paxel Instant Shipping', 'woo-paxel-shipping');
++
++        $this->supports = array(
++            'shipping-zones',
++            'instance-settings',
++            'instance-settings-modal',
++        );
++
++        $this->init();
++    }
++
++    /**
++     * Initialize settings
++     */
++    public function init()
++    {
++        // Load the settings API
++        $this->init_form_fields();
++        $this->init_settings();
++
++        // Save settings in admin if you have any defined
++        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
++    }
++
++    /**
++     * Define settings field for this shipping
++     */
++    public function init_form_fields()
++    {
++        $this->form_fields = array(
++            'enabled' => array(
++                'title'   => __('Enable', 'woo-paxel-shipping'),
++                'type'    => 'checkbox',
++                'label'   => __('Enable Instant Shipping', 'woo-paxel-shipping'),
++                'default' => 'yes'
++            ),
++            'title' => array(
++                'title'       => __('Method Title', 'woo-paxel-shipping'),
++                'type'        => 'text',
++                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
++                'default'     => __('Instant Shipping', 'woo-paxel-shipping')
++            )
++        );
++    }
++
++    /**
++     * Calculate shipping cost
++     */
++    public function calculate_shipping($package = array())
++    {
++
++        $is_ok = PaxelApi::check_limit($package, $this->service_name);
++
++        if(!$is_ok){
++            return null;
++        }
++
++        $store_countr_state = get_option('woocommerce_default_country');
++        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
++
++        $store_states = WC()->countries->get_states($store_country_code);
++
++        // Get store address from WooCommerce settings
++        $store_address = array(
++            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
++            'city'      => get_option('woocommerce_store_city'),
++            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
++            'zip_code'  => get_option('woocommerce_store_postcode'),
++            'district' => get_option('woocommerce_store_district'),
++            'village' => get_option('woocommerce_store_village')
++        );
++
++        $district = WC()->session->get('shipping_district');
++
++        $village = WC()->session->get('shipping_village');
++
++        $dest_states = WC()->countries->get_states($package['destination']['country']);
++        // Get destination address from $package (samakan struktur)
++        $destination = array(
++            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
++            'city'     => $package['destination']['city'] ?? '',
++            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
++            'zip_code' => $package['destination']['postcode'] ?? '',
++            'district' => $district, // optional, bisa dikosongkan
++            'village'  => $village,  // optional
++        );
++
++       // =====================
++        // Hitung total weight & dimension
++        // =====================
++        $total_weight = 0;
++        $total_length = $total_width = $total_height = 0;
++
++        foreach ($package['contents'] as $item) {
++            /** @var WC_Product $product */
++            $product = $item['data'];
++            $qty     = $item['quantity'];
++
++            // weight
++            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
++            $total_weight += $weight * $qty;
++
++            // dimension
++            $length = floatval($product->get_length());
++            $width  = floatval($product->get_width());
++            $height = floatval($product->get_height());
++
++            // untuk kesederhanaan → ambil dimensi terbesar
++            $total_length = $length;
++            $total_width  = $width;
++            $total_height = $height;
++        }
++
++        // Format dimension "PxLxT"
++        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
++
++
++        // =====================
++        // Panggil API Paxel
++        // =====================
++        $rate_check = PaxelApi::check_rate(
++            $store_address,
++            $destination,
++            $this->service_name,
++            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
++            $dimension_total ?: "10x10x10"
++        );
++
++
++        if($rate_check == false){
++            return null;
++        }
++
++        $cost = ($rate_check['fixed_price'] ?? 0) + paxel_extra_fee();
++
++        $rate = array(
++            'id'    => $this->id,
++            'label' => $this->title,
++            'cost'  => $cost,
++            'calc_tax' => 'per_order'
++        );
++
++        // Register the rate
++        $this->add_rate($rate);
++    }
++}
+diff -ru o/woo-paxel-shipping/method/class-nextday-method.php woo-paxel-shipping/method/class-nextday-method.php
+--- o/woo-paxel-shipping/method/class-nextday-method.php	2026-11-04 14:01:20.000000000 +0700
++++ woo-paxel-shipping/method/class-nextday-method.php	2026-11-04 14:07:24.546325500 +0700
+@@ -1,174 +1,174 @@
+-<?php
+-// namespace WooPaxelShipping\Method;
+-
+-if (! defined('ABSPATH')) {
+-    exit; // Exit if accessed directly
+-}
+-
+-if (! class_exists('WC_Shipping_Method')) {
+-    return;
+-}
+-
+-
+-class WC_Paxel_Nextday_Shipping_Method extends WC_Shipping_Method
+-{
+-
+-
+-    protected $service_name = "NEXTDAY";
+-    public function __construct($instance_id = 0)
+-    {
+-        parent::__construct($instance_id);
+-        $this->id                 = 'appapp_paxel_nextday_shipping';
+-        $this->method_title       = __('Paxel Nextday Shipping', 'woo-paxel-shipping');
+-        $this->method_description = __('Paxel Nextday Shipping Method', 'woo-paxel-shipping');
+-        $this->enabled            = "yes";
+-        $this->title              = __('Paxel Nextday Shipping', 'woo-paxel-shipping');
+-
+-        $this->supports = array(
+-            'shipping-zones',
+-            'instance-settings',
+-            'instance-settings-modal',
+-        );
+-
+-        $this->init();
+-    }
+-
+-    /**
+-     * Initialize settings
+-     */
+-    public function init()
+-    {
+-        // Load the settings API
+-        $this->init_form_fields();
+-        $this->init_settings();
+-
+-        // Save settings in admin if you have any defined
+-        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
+-    }
+-
+-    /**
+-     * Define settings field for this shipping
+-     */
+-    public function init_form_fields()
+-    {
+-        $this->form_fields = array(
+-            'enabled' => array(
+-                'title'   => __('Enable', 'woo-paxel-shipping'),
+-                'type'    => 'checkbox',
+-                'label'   => __('Enable Nextday Shipping', 'woo-paxel-shipping'),
+-                'default' => 'yes'
+-            ),
+-            'title' => array(
+-                'title'       => __('Method Title', 'woo-paxel-shipping'),
+-                'type'        => 'text',
+-                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
+-                'default'     => __('Nextday Shipping', 'woo-paxel-shipping')
+-            )
+-        );
+-    }
+-
+-    private function save_picktime($data){
+-        WC()->session->set('paxel_time_detail', $data['time_detail']);
+-    }
+-
+-    /**
+-     * Calculate shipping cost
+-     */
+-    public function calculate_shipping($package = array())
+-    {
+-
+-        $is_ok = PaxelApi::check_limit($package, $this->service_name);
+-
+-        if(!$is_ok){
+-            return null;
+-        }
+-
+-        $store_countr_state = get_option('woocommerce_default_country');
+-        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
+-
+-        $store_states = WC()->countries->get_states($store_country_code);
+-
+-        // Get store address from WooCommerce settings
+-        $store_address = array(
+-            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
+-            'city'      => get_option('woocommerce_store_city'),
+-            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
+-            'zip_code'  => get_option('woocommerce_store_postcode'),
+-            'district' => get_option('woocommerce_store_district'),
+-            'village' => get_option('woocommerce_store_village')
+-        );
+-
+-        $district = WC()->session->get('shipping_district');
+-
+-        $village = WC()->session->get('shipping_village');
+-
+-        $dest_states = WC()->countries->get_states($package['destination']['country']);
+-        // Get destination address from $package (samakan struktur)
+-        $destination = array(
+-            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
+-            'city'     => $package['destination']['city'] ?? '',
+-            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
+-            'zip_code' => $package['destination']['postcode'] ?? '',
+-            'district' => $district, // optional, bisa dikosongkan
+-            'village'  => $village,  // optional
+-        );
+-
+-        // =====================
+-        // Hitung total weight & dimension
+-        // =====================
+-        $total_weight = 0;
+-        $total_length = $total_width = $total_height = 0;
+-
+-        foreach ($package['contents'] as $item) {
+-            /** @var WC_Product $product */
+-            $product = $item['data'];
+-            $qty     = $item['quantity'];
+-
+-            // weight
+-            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
+-            $total_weight += $weight * $qty;
+-
+-            // dimension
+-            $length = floatval($product->get_length());
+-            $width  = floatval($product->get_width());
+-            $height = floatval($product->get_height());
+-
+-            // untuk kesederhanaan → ambil dimensi terbesar
+-            $total_length = $length;
+-            $total_width  = $width;
+-            $total_height = $height;
+-        }
+-
+-        // Format dimension "PxLxT"
+-        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
+-
+-        // =====================
+-        // Panggil API Paxel
+-        // =====================
+-        $rate_check = PaxelApi::check_rate(
+-            $store_address,
+-            $destination,
+-            $this->service_name,
+-            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
+-            $dimension_total ?: "10x10x10"
+-        );
+-
+-
+-        if($rate_check == false){
+-            return null;
+-        }
+-
+-        $this->save_picktime($rate_check);
+-        $cost = $rate_check['fixed_price'] ?? 0;
+-
+-        $rate = array(
+-            'id'    => $this->id,
+-            'label' => $this->title,
+-            'cost'  => $cost,
+-            'calc_tax' => 'per_order'
+-        );
+-
+-        // Register the rate
+-        $this->add_rate($rate);
+-    }
+-}
++<?php
++// namespace WooPaxelShipping\Method;
++
++if (! defined('ABSPATH')) {
++    exit; // Exit if accessed directly
++}
++
++if (! class_exists('WC_Shipping_Method')) {
++    return;
++}
++
++
++class WC_Paxel_Nextday_Shipping_Method extends WC_Shipping_Method
++{
++
++
++    protected $service_name = "NEXTDAY";
++    public function __construct($instance_id = 0)
++    {
++        parent::__construct($instance_id);
++        $this->id                 = 'appapp_paxel_nextday_shipping';
++        $this->method_title       = __('Paxel Nextday Shipping', 'woo-paxel-shipping');
++        $this->method_description = __('Paxel Nextday Shipping Method', 'woo-paxel-shipping');
++        $this->enabled            = "yes";
++        $this->title              = __('Paxel Nextday Shipping', 'woo-paxel-shipping');
++
++        $this->supports = array(
++            'shipping-zones',
++            'instance-settings',
++            'instance-settings-modal',
++        );
++
++        $this->init();
++    }
++
++    /**
++     * Initialize settings
++     */
++    public function init()
++    {
++        // Load the settings API
++        $this->init_form_fields();
++        $this->init_settings();
++
++        // Save settings in admin if you have any defined
++        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
++    }
++
++    /**
++     * Define settings field for this shipping
++     */
++    public function init_form_fields()
++    {
++        $this->form_fields = array(
++            'enabled' => array(
++                'title'   => __('Enable', 'woo-paxel-shipping'),
++                'type'    => 'checkbox',
++                'label'   => __('Enable Nextday Shipping', 'woo-paxel-shipping'),
++                'default' => 'yes'
++            ),
++            'title' => array(
++                'title'       => __('Method Title', 'woo-paxel-shipping'),
++                'type'        => 'text',
++                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
++                'default'     => __('Nextday Shipping', 'woo-paxel-shipping')
++            )
++        );
++    }
++
++    private function save_picktime($data){
++        WC()->session->set('paxel_time_detail', $data['time_detail']);
++    }
++
++    /**
++     * Calculate shipping cost
++     */
++    public function calculate_shipping($package = array())
++    {
++
++        $is_ok = PaxelApi::check_limit($package, $this->service_name);
++
++        if(!$is_ok){
++            return null;
++        }
++
++        $store_countr_state = get_option('woocommerce_default_country');
++        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
++
++        $store_states = WC()->countries->get_states($store_country_code);
++
++        // Get store address from WooCommerce settings
++        $store_address = array(
++            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
++            'city'      => get_option('woocommerce_store_city'),
++            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
++            'zip_code'  => get_option('woocommerce_store_postcode'),
++            'district' => get_option('woocommerce_store_district'),
++            'village' => get_option('woocommerce_store_village')
++        );
++
++        $district = WC()->session->get('shipping_district');
++
++        $village = WC()->session->get('shipping_village');
++
++        $dest_states = WC()->countries->get_states($package['destination']['country']);
++        // Get destination address from $package (samakan struktur)
++        $destination = array(
++            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
++            'city'     => $package['destination']['city'] ?? '',
++            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
++            'zip_code' => $package['destination']['postcode'] ?? '',
++            'district' => $district, // optional, bisa dikosongkan
++            'village'  => $village,  // optional
++        );
++
++        // =====================
++        // Hitung total weight & dimension
++        // =====================
++        $total_weight = 0;
++        $total_length = $total_width = $total_height = 0;
++
++        foreach ($package['contents'] as $item) {
++            /** @var WC_Product $product */
++            $product = $item['data'];
++            $qty     = $item['quantity'];
++
++            // weight
++            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
++            $total_weight += $weight * $qty;
++
++            // dimension
++            $length = floatval($product->get_length());
++            $width  = floatval($product->get_width());
++            $height = floatval($product->get_height());
++
++            // untuk kesederhanaan → ambil dimensi terbesar
++            $total_length = $length;
++            $total_width  = $width;
++            $total_height = $height;
++        }
++
++        // Format dimension "PxLxT"
++        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
++
++        // =====================
++        // Panggil API Paxel
++        // =====================
++        $rate_check = PaxelApi::check_rate(
++            $store_address,
++            $destination,
++            $this->service_name,
++            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
++            $dimension_total ?: "10x10x10"
++        );
++
++
++        if($rate_check == false){
++            return null;
++        }
++
++        $this->save_picktime($rate_check);
++        $cost = ($rate_check['fixed_price'] ?? 0) + paxel_extra_fee();
++
++        $rate = array(
++            'id'    => $this->id,
++            'label' => $this->title,
++            'cost'  => $cost,
++            'calc_tax' => 'per_order'
++        );
++
++        // Register the rate
++        $this->add_rate($rate);
++    }
++}
+diff -ru o/woo-paxel-shipping/method/class-paxelbig-method.php woo-paxel-shipping/method/class-paxelbig-method.php
+--- o/woo-paxel-shipping/method/class-paxelbig-method.php	2026-11-04 14:01:20.000000000 +0700
++++ woo-paxel-shipping/method/class-paxelbig-method.php	2026-11-04 14:07:24.595844400 +0700
+@@ -1,181 +1,181 @@
+-<?php
+-// namespace WooPaxelShipping\Method;
+-
+-if (! defined('ABSPATH')) {
+-    exit; // Exit if accessed directly
+-}
+-
+-if (! class_exists('WC_Shipping_Method')) {
+-    return;
+-}
+-
+-use Automattic\WooCommerce\Blocks\Package;
+-use Automattic\WooCommerce\Blocks\Domain\Services\CheckoutFields;
+-
+-class WC_Paxel_Big_Shipping_Method extends WC_Shipping_Method
+-{
+-
+-
+-    protected $service_name = "PAXELBIG";
+-
+-    public function __construct($instance_id = 0)
+-    {
+-        parent::__construct($instance_id);
+-        $this->id                 = 'appapp_paxel_big_shipping';
+-        $this->method_title       = __('Paxel Big Shipping', 'woo-paxel-shipping');
+-        $this->method_description = __('Paxel Big Shipping Method', 'woo-paxel-shipping');
+-        $this->enabled            = "yes";
+-
+-
+-        $this->title              = __('Paxel Big Shipping', 'woo-paxel-shipping');
+-
+-        $this->supports = array(
+-            'shipping-zones',
+-            'instance-settings',
+-            'instance-settings-modal',
+-        );
+-
+-        $this->init();
+-    }
+-
+-    /**
+-     * Initialize settings
+-     */
+-    public function init()
+-    {
+-        // Load the settings API
+-        $this->init_form_fields();
+-        $this->init_settings();
+-
+-        // Save settings in admin if you have any defined
+-        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
+-    }
+-
+-    /**
+-     * Define settings field for this shipping
+-     */
+-    public function init_form_fields()
+-    {
+-        $this->form_fields = array(
+-            'enabled' => array(
+-                'title'   => __('Enable', 'woo-paxel-shipping'),
+-                'type'    => 'checkbox',
+-                'label'   => __('Enable Big Shipping', 'woo-paxel-shipping'),
+-                'default' => 'yes'
+-            ),
+-            'title' => array(
+-                'title'       => __('Method Title', 'woo-paxel-shipping'),
+-                'type'        => 'text',
+-                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
+-                'default'     => __('Big Shipping', 'woo-paxel-shipping')
+-            )
+-        );
+-    }
+-
+-    private function save_picktime($data){
+-        WC()->session->set('paxel_time_detail', $data['time_detail']);
+-    }
+-
+-    /**
+-     * Calculate shipping cost
+-     */
+-    public function calculate_shipping($package = array())
+-    {
+-
+-        $is_ok = PaxelApi::check_limit($package, $this->service_name);
+-
+-        if(!$is_ok){
+-            return null;
+-        }
+-
+-        $store_countr_state = get_option('woocommerce_default_country');
+-        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
+-
+-        $store_states = WC()->countries->get_states($store_country_code);
+-
+-        // Get store address from WooCommerce settings
+-        $store_address = array(
+-            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
+-            'city'      => get_option('woocommerce_store_city'),
+-            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
+-            'zip_code'  => get_option('woocommerce_store_postcode'),
+-            'district' => get_option('woocommerce_store_district'),
+-            'village' => get_option('woocommerce_store_village')
+-        );
+-
+-        $district = WC()->session->get('shipping_district');
+-
+-        $village = WC()->session->get('shipping_village');
+-
+-        $dest_states = WC()->countries->get_states($package['destination']['country']);
+-        // Get destination address from $package (samakan struktur)
+-        $destination = array(
+-            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
+-            'city'     => $package['destination']['city'] ?? '',
+-            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
+-            'zip_code' => $package['destination']['postcode'] ?? '',
+-            'district' => $district, // optional, bisa dikosongkan
+-            'village'  => $village,  // optional
+-        );
+-
+-       // =====================
+-        // Hitung total weight & dimension
+-        // =====================
+-        $total_weight = 0;
+-        $total_length = $total_width = $total_height = 0;
+-
+-        foreach ($package['contents'] as $item) {
+-            /** @var WC_Product $product */
+-            $product = $item['data'];
+-            $qty     = $item['quantity'];
+-
+-            // weight
+-            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
+-            $total_weight += $weight * $qty;
+-
+-            // dimension
+-            $length = floatval($product->get_length());
+-            $width  = floatval($product->get_width());
+-            $height = floatval($product->get_height());
+-
+-            // untuk kesederhanaan → ambil dimensi terbesar
+-            $total_length = $length;
+-            $total_width  = $width;
+-            $total_height = $height;
+-        }
+-
+-        // Format dimension "PxLxT"
+-        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
+-
+-
+-        // =====================
+-        // Panggil API Paxel
+-        // =====================
+-        $rate_check = PaxelApi::check_rate(
+-            $store_address,
+-            $destination,
+-            $this->service_name,
+-            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
+-            $dimension_total ?: "10x10x10"
+-        );
+-
+-
+-        if($rate_check == false){
+-            return null;
+-        }
+-
+-        $this->save_picktime($rate_check);
+-
+-        $cost = $rate_check['fixed_price'] ?? 0;
+-
+-        $rate = array(
+-            'id'    => $this->id,
+-            'label' => $this->title,
+-            'cost'  => $cost,
+-            'calc_tax' => 'per_order'
+-        );
+-
+-        // Register the rate
+-        $this->add_rate($rate);
+-    }
+-}
++<?php
++// namespace WooPaxelShipping\Method;
++
++if (! defined('ABSPATH')) {
++    exit; // Exit if accessed directly
++}
++
++if (! class_exists('WC_Shipping_Method')) {
++    return;
++}
++
++use Automattic\WooCommerce\Blocks\Package;
++use Automattic\WooCommerce\Blocks\Domain\Services\CheckoutFields;
++
++class WC_Paxel_Big_Shipping_Method extends WC_Shipping_Method
++{
++
++
++    protected $service_name = "PAXELBIG";
++
++    public function __construct($instance_id = 0)
++    {
++        parent::__construct($instance_id);
++        $this->id                 = 'appapp_paxel_big_shipping';
++        $this->method_title       = __('Paxel Big Shipping', 'woo-paxel-shipping');
++        $this->method_description = __('Paxel Big Shipping Method', 'woo-paxel-shipping');
++        $this->enabled            = "yes";
++
++
++        $this->title              = __('Paxel Big Shipping', 'woo-paxel-shipping');
++
++        $this->supports = array(
++            'shipping-zones',
++            'instance-settings',
++            'instance-settings-modal',
++        );
++
++        $this->init();
++    }
++
++    /**
++     * Initialize settings
++     */
++    public function init()
++    {
++        // Load the settings API
++        $this->init_form_fields();
++        $this->init_settings();
++
++        // Save settings in admin if you have any defined
++        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
++    }
++
++    /**
++     * Define settings field for this shipping
++     */
++    public function init_form_fields()
++    {
++        $this->form_fields = array(
++            'enabled' => array(
++                'title'   => __('Enable', 'woo-paxel-shipping'),
++                'type'    => 'checkbox',
++                'label'   => __('Enable Big Shipping', 'woo-paxel-shipping'),
++                'default' => 'yes'
++            ),
++            'title' => array(
++                'title'       => __('Method Title', 'woo-paxel-shipping'),
++                'type'        => 'text',
++                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
++                'default'     => __('Big Shipping', 'woo-paxel-shipping')
++            )
++        );
++    }
++
++    private function save_picktime($data){
++        WC()->session->set('paxel_time_detail', $data['time_detail']);
++    }
++
++    /**
++     * Calculate shipping cost
++     */
++    public function calculate_shipping($package = array())
++    {
++
++        $is_ok = PaxelApi::check_limit($package, $this->service_name);
++
++        if(!$is_ok){
++            return null;
++        }
++
++        $store_countr_state = get_option('woocommerce_default_country');
++        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
++
++        $store_states = WC()->countries->get_states($store_country_code);
++
++        // Get store address from WooCommerce settings
++        $store_address = array(
++            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
++            'city'      => get_option('woocommerce_store_city'),
++            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
++            'zip_code'  => get_option('woocommerce_store_postcode'),
++            'district' => get_option('woocommerce_store_district'),
++            'village' => get_option('woocommerce_store_village')
++        );
++
++        $district = WC()->session->get('shipping_district');
++
++        $village = WC()->session->get('shipping_village');
++
++        $dest_states = WC()->countries->get_states($package['destination']['country']);
++        // Get destination address from $package (samakan struktur)
++        $destination = array(
++            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
++            'city'     => $package['destination']['city'] ?? '',
++            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
++            'zip_code' => $package['destination']['postcode'] ?? '',
++            'district' => $district, // optional, bisa dikosongkan
++            'village'  => $village,  // optional
++        );
++
++       // =====================
++        // Hitung total weight & dimension
++        // =====================
++        $total_weight = 0;
++        $total_length = $total_width = $total_height = 0;
++
++        foreach ($package['contents'] as $item) {
++            /** @var WC_Product $product */
++            $product = $item['data'];
++            $qty     = $item['quantity'];
++
++            // weight
++            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
++            $total_weight += $weight * $qty;
++
++            // dimension
++            $length = floatval($product->get_length());
++            $width  = floatval($product->get_width());
++            $height = floatval($product->get_height());
++
++            // untuk kesederhanaan → ambil dimensi terbesar
++            $total_length = $length;
++            $total_width  = $width;
++            $total_height = $height;
++        }
++
++        // Format dimension "PxLxT"
++        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
++
++
++        // =====================
++        // Panggil API Paxel
++        // =====================
++        $rate_check = PaxelApi::check_rate(
++            $store_address,
++            $destination,
++            $this->service_name,
++            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
++            $dimension_total ?: "10x10x10"
++        );
++
++
++        if($rate_check == false){
++            return null;
++        }
++
++        $this->save_picktime($rate_check);
++
++        $cost = ($rate_check['fixed_price'] ?? 0) + paxel_extra_fee();
++
++        $rate = array(
++            'id'    => $this->id,
++            'label' => $this->title,
++            'cost'  => $cost,
++            'calc_tax' => 'per_order'
++        );
++
++        // Register the rate
++        $this->add_rate($rate);
++    }
++}
+diff -ru o/woo-paxel-shipping/method/class-regular-method.php woo-paxel-shipping/method/class-regular-method.php
+--- o/woo-paxel-shipping/method/class-regular-method.php	2026-11-04 14:01:20.000000000 +0700
++++ woo-paxel-shipping/method/class-regular-method.php	2026-11-04 14:07:24.639368300 +0700
+@@ -1,181 +1,181 @@
+-<?php
+-// namespace WooPaxelShipping\Method;
+-
+-if (! defined('ABSPATH')) {
+-    exit; // Exit if accessed directly
+-}
+-
+-if (! class_exists('WC_Shipping_Method')) {
+-    return;
+-}
+-
+-use Automattic\WooCommerce\Blocks\Package;
+-use Automattic\WooCommerce\Blocks\Domain\Services\CheckoutFields;
+-
+-class WC_Paxel_Regular_Shipping_Method extends WC_Shipping_Method
+-{
+-
+-
+-    protected $service_name = "REGULAR";
+-
+-    public function __construct($instance_id = 0)
+-    {
+-        parent::__construct($instance_id);
+-        $this->id                 = 'appapp_paxel_regular_shipping';
+-        $this->method_title       = __('Paxel Regular Shipping', 'woo-paxel-shipping');
+-        $this->method_description = __('Paxel Regular Shipping Method', 'woo-paxel-shipping');
+-        $this->enabled            = "yes";
+-
+-
+-        $this->title              = __('Paxel Regular Shipping', 'woo-paxel-shipping');
+-
+-        $this->supports = array(
+-            'shipping-zones',
+-            'instance-settings',
+-            'instance-settings-modal',
+-        );
+-
+-        $this->init();
+-    }
+-
+-    /**
+-     * Initialize settings
+-     */
+-    public function init()
+-    {
+-        // Load the settings API
+-        $this->init_form_fields();
+-        $this->init_settings();
+-
+-        // Save settings in admin if you have any defined
+-        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
+-    }
+-
+-    /**
+-     * Define settings field for this shipping
+-     */
+-    public function init_form_fields()
+-    {
+-        $this->form_fields = array(
+-            'enabled' => array(
+-                'title'   => __('Enable', 'woo-paxel-shipping'),
+-                'type'    => 'checkbox',
+-                'label'   => __('Enable Regular Shipping', 'woo-paxel-shipping'),
+-                'default' => 'yes'
+-            ),
+-            'title' => array(
+-                'title'       => __('Method Title', 'woo-paxel-shipping'),
+-                'type'        => 'text',
+-                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
+-                'default'     => __('Regular Shipping', 'woo-paxel-shipping')
+-            )
+-        );
+-    }
+-
+-    private function save_picktime($data){
+-        WC()->session->set('paxel_time_detail', $data['time_detail']);
+-    }
+-
+-    /**
+-     * Calculate shipping cost
+-     */
+-    public function calculate_shipping($package = array())
+-    {
+-
+-        $is_ok = PaxelApi::check_limit($package, $this->service_name);
+-
+-        if(!$is_ok){
+-            return null;
+-        }
+-
+-        $store_countr_state = get_option('woocommerce_default_country');
+-        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
+-
+-        $store_states = WC()->countries->get_states($store_country_code);
+-
+-        // Get store address from WooCommerce settings
+-        $store_address = array(
+-            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
+-            'city'      => get_option('woocommerce_store_city'),
+-            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
+-            'zip_code'  => get_option('woocommerce_store_postcode'),
+-            'district' => get_option('woocommerce_store_district'),
+-            'village' => get_option('woocommerce_store_village')
+-        );
+-
+-        $district = WC()->session->get('shipping_district');
+-
+-        $village = WC()->session->get('shipping_village');
+-
+-        $dest_states = WC()->countries->get_states($package['destination']['country']);
+-        // Get destination address from $package (samakan struktur)
+-        $destination = array(
+-            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
+-            'city'     => $package['destination']['city'] ?? '',
+-            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
+-            'zip_code' => $package['destination']['postcode'] ?? '',
+-            'district' => $district, // optional, bisa dikosongkan
+-            'village'  => $village,  // optional
+-        );
+-
+-       // =====================
+-        // Hitung total weight & dimension
+-        // =====================
+-        $total_weight = 0;
+-        $total_length = $total_width = $total_height = 0;
+-
+-        foreach ($package['contents'] as $item) {
+-            /** @var WC_Product $product */
+-            $product = $item['data'];
+-            $qty     = $item['quantity'];
+-
+-            // weight
+-            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
+-            $total_weight += $weight * $qty;
+-
+-            // dimension
+-            $length = floatval($product->get_length());
+-            $width  = floatval($product->get_width());
+-            $height = floatval($product->get_height());
+-
+-            // untuk kesederhanaan → ambil dimensi terbesar
+-            $total_length = $length;
+-            $total_width  = $width;
+-            $total_height = $height;
+-        }
+-
+-        // Format dimension "PxLxT"
+-        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
+-
+-
+-        // =====================
+-        // Panggil API Paxel
+-        // =====================
+-        $rate_check = PaxelApi::check_rate(
+-            $store_address,
+-            $destination,
+-            $this->service_name,
+-            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
+-            $dimension_total ?: "10x10x10"
+-        );
+-
+-
+-        if($rate_check == false){
+-            return null;
+-        }
+-
+-         $this->save_picktime($rate_check);
+-
+-        $cost = $rate_check['fixed_price'] ?? 0;
+-
+-        $rate = array(
+-            'id'    => $this->id,
+-            'label' => $this->title,
+-            'cost'  => $cost,
+-            'calc_tax' => 'per_order'
+-        );
+-
+-        // Register the rate
+-        $this->add_rate($rate);
+-    }
+-}
++<?php
++// namespace WooPaxelShipping\Method;
++
++if (! defined('ABSPATH')) {
++    exit; // Exit if accessed directly
++}
++
++if (! class_exists('WC_Shipping_Method')) {
++    return;
++}
++
++use Automattic\WooCommerce\Blocks\Package;
++use Automattic\WooCommerce\Blocks\Domain\Services\CheckoutFields;
++
++class WC_Paxel_Regular_Shipping_Method extends WC_Shipping_Method
++{
++
++
++    protected $service_name = "REGULAR";
++
++    public function __construct($instance_id = 0)
++    {
++        parent::__construct($instance_id);
++        $this->id                 = 'appapp_paxel_regular_shipping';
++        $this->method_title       = __('Paxel Regular Shipping', 'woo-paxel-shipping');
++        $this->method_description = __('Paxel Regular Shipping Method', 'woo-paxel-shipping');
++        $this->enabled            = "yes";
++
++
++        $this->title              = __('Paxel Regular Shipping', 'woo-paxel-shipping');
++
++        $this->supports = array(
++            'shipping-zones',
++            'instance-settings',
++            'instance-settings-modal',
++        );
++
++        $this->init();
++    }
++
++    /**
++     * Initialize settings
++     */
++    public function init()
++    {
++        // Load the settings API
++        $this->init_form_fields();
++        $this->init_settings();
++
++        // Save settings in admin if you have any defined
++        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
++    }
++
++    /**
++     * Define settings field for this shipping
++     */
++    public function init_form_fields()
++    {
++        $this->form_fields = array(
++            'enabled' => array(
++                'title'   => __('Enable', 'woo-paxel-shipping'),
++                'type'    => 'checkbox',
++                'label'   => __('Enable Regular Shipping', 'woo-paxel-shipping'),
++                'default' => 'yes'
++            ),
++            'title' => array(
++                'title'       => __('Method Title', 'woo-paxel-shipping'),
++                'type'        => 'text',
++                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
++                'default'     => __('Regular Shipping', 'woo-paxel-shipping')
++            )
++        );
++    }
++
++    private function save_picktime($data){
++        WC()->session->set('paxel_time_detail', $data['time_detail']);
++    }
++
++    /**
++     * Calculate shipping cost
++     */
++    public function calculate_shipping($package = array())
++    {
++
++        $is_ok = PaxelApi::check_limit($package, $this->service_name);
++
++        if(!$is_ok){
++            return null;
++        }
++
++        $store_countr_state = get_option('woocommerce_default_country');
++        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
++
++        $store_states = WC()->countries->get_states($store_country_code);
++
++        // Get store address from WooCommerce settings
++        $store_address = array(
++            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
++            'city'      => get_option('woocommerce_store_city'),
++            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
++            'zip_code'  => get_option('woocommerce_store_postcode'),
++            'district' => get_option('woocommerce_store_district'),
++            'village' => get_option('woocommerce_store_village')
++        );
++
++        $district = WC()->session->get('shipping_district');
++
++        $village = WC()->session->get('shipping_village');
++
++        $dest_states = WC()->countries->get_states($package['destination']['country']);
++        // Get destination address from $package (samakan struktur)
++        $destination = array(
++            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
++            'city'     => $package['destination']['city'] ?? '',
++            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
++            'zip_code' => $package['destination']['postcode'] ?? '',
++            'district' => $district, // optional, bisa dikosongkan
++            'village'  => $village,  // optional
++        );
++
++       // =====================
++        // Hitung total weight & dimension
++        // =====================
++        $total_weight = 0;
++        $total_length = $total_width = $total_height = 0;
++
++        foreach ($package['contents'] as $item) {
++            /** @var WC_Product $product */
++            $product = $item['data'];
++            $qty     = $item['quantity'];
++
++            // weight
++            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
++            $total_weight += $weight * $qty;
++
++            // dimension
++            $length = floatval($product->get_length());
++            $width  = floatval($product->get_width());
++            $height = floatval($product->get_height());
++
++            // untuk kesederhanaan → ambil dimensi terbesar
++            $total_length = $length;
++            $total_width  = $width;
++            $total_height = $height;
++        }
++
++        // Format dimension "PxLxT"
++        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
++
++
++        // =====================
++        // Panggil API Paxel
++        // =====================
++        $rate_check = PaxelApi::check_rate(
++            $store_address,
++            $destination,
++            $this->service_name,
++            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
++            $dimension_total ?: "10x10x10"
++        );
++
++
++        if($rate_check == false){
++            return null;
++        }
++
++         $this->save_picktime($rate_check);
++
++        $cost = ($rate_check['fixed_price'] ?? 0) + paxel_extra_fee();
++
++        $rate = array(
++            'id'    => $this->id,
++            'label' => $this->title,
++            'cost'  => $cost,
++            'calc_tax' => 'per_order'
++        );
++
++        // Register the rate
++        $this->add_rate($rate);
++    }
++}
+diff -ru o/woo-paxel-shipping/method/class-sameday-method.php woo-paxel-shipping/method/class-sameday-method.php
+--- o/woo-paxel-shipping/method/class-sameday-method.php	2026-11-04 14:01:20.000000000 +0700
++++ woo-paxel-shipping/method/class-sameday-method.php	2026-11-04 14:07:24.680367100 +0700
+@@ -1,180 +1,180 @@
+-<?php
+-// namespace WooPaxelShipping\Method;
+-
+-if (! defined('ABSPATH')) {
+-    exit; // Exit if accessed directly
+-}
+-
+-if (! class_exists('WC_Shipping_Method')) {
+-    return;
+-}
+-
+-
+-class WC_Paxel_Sameday_Shipping_Method extends WC_Shipping_Method
+-{
+-
+-
+-    protected $service_name = "SAMEDAY";
+-    public function __construct($instance_id = 0)
+-    {
+-        parent::__construct($instance_id);
+-        $this->id                 = 'appapp_paxel_sameday_shipping';
+-        $this->method_title       = __('Paxel Sameday Shipping', 'woo-paxel-shipping');
+-        $this->method_description = __('Paxel Sameday Shipping Method', 'woo-paxel-shipping');
+-        $this->enabled            = "yes";
+-        $this->title              = __('Paxel Sameday Shipping', 'woo-paxel-shipping');
+-
+-        $this->supports = array(
+-            'shipping-zones',
+-            'instance-settings',
+-            'instance-settings-modal',
+-        );
+-
+-        $this->init();
+-    }
+-
+-    /**
+-     * Initialize settings
+-     */
+-    public function init()
+-    {
+-        // Load the settings API
+-        $this->init_form_fields();
+-        $this->init_settings();
+-
+-        // Save settings in admin if you have any defined
+-        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
+-    }
+-
+-    /**
+-     * Define settings field for this shipping
+-     */
+-    public function init_form_fields()
+-    {
+-        $this->form_fields = array(
+-            'enabled' => array(
+-                'title'   => __('Enable', 'woo-paxel-shipping'),
+-                'type'    => 'checkbox',
+-                'label'   => __('Enable Sameday Shipping', 'woo-paxel-shipping'),
+-                'default' => 'yes'
+-            ),
+-            'title' => array(
+-                'title'       => __('Method Title', 'woo-paxel-shipping'),
+-                'type'        => 'text',
+-                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
+-                'default'     => __('Sameday Shipping', 'woo-paxel-shipping')
+-            )
+-        );
+-    }
+-
+-    private function save_picktime($data){
+-        // error_log("simpan time detail " . json_encode($data['time_detail']));
+-        WC()->session->set('paxel_time_detail', $data['time_detail']);
+-    }
+-
+-    /**
+-     * Calculate shipping cost
+-     */
+-    public function calculate_shipping($package = array())
+-    {
+-
+-        $is_ok = PaxelApi::check_limit($package, $this->service_name);
+-
+-        if(!$is_ok){
+-            return null;
+-        }
+-
+-        $store_countr_state = get_option('woocommerce_default_country');
+-        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
+-
+-        $store_states = WC()->countries->get_states($store_country_code);
+-
+-        // Get store address from WooCommerce settings
+-        $store_address = array(
+-            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
+-            'city'      => get_option('woocommerce_store_city'),
+-            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
+-            'zip_code'  => get_option('woocommerce_store_postcode'),
+-            'district' => get_option('woocommerce_store_district'),
+-            'village' => get_option('woocommerce_store_village')
+-        );
+-
+-        $district = WC()->session->get('shipping_district');
+-
+-        $village = WC()->session->get('shipping_village');
+-
+-        $dest_states = WC()->countries->get_states($package['destination']['country']);
+-        // Get destination address from $package (samakan struktur)
+-        $destination = array(
+-            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
+-            'city'     => $package['destination']['city'] ?? '',
+-            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
+-            'zip_code' => $package['destination']['postcode'] ?? '',
+-            'district' => $district, // optional, bisa dikosongkan
+-            'village'  => $village,  // optional
+-        );
+-
+-        // =====================
+-        // Hitung total weight & dimension
+-        // =====================
+-        $total_weight = 0;
+-        $total_length = $total_width = $total_height = 0;
+-
+-        foreach ($package['contents'] as $item) {
+-            /** @var WC_Product $product */
+-            $product = $item['data'];
+-            $qty     = $item['quantity'];
+-
+-            // weight
+-            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
+-            $total_weight += $weight * $qty;
+-
+-            // dimension
+-            $length = floatval($product->get_length());
+-            $width  = floatval($product->get_width());
+-            $height = floatval($product->get_height());
+-
+-            // untuk kesederhanaan → ambil dimensi terbesar
+-            $total_length = $length;
+-            $total_width  = $width;
+-            $total_height = $height;
+-        }
+-
+-        // Format dimension "PxLxT"
+-        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
+-
+-        // =====================
+-        // Panggil API Paxel
+-        // =====================
+-        $rate_check = PaxelApi::check_rate(
+-            $store_address,
+-            $destination,
+-            $this->service_name,
+-            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
+-            $dimension_total ?: "10x10x10"
+-        );
+-
+-        error_log("hasil check_rate : " . print_r($rate_check, true));
+-
+-
+-        if($rate_check == false){
+-            return null;
+-        }
+-
+-        $this->save_picktime($rate_check);
+-
+-        $cost = $rate_check['fixed_price'] ?? 0;
+-
+-        $rate = array(
+-            'id'    => $this->id,
+-            'label' => $this->title,
+-            'cost'  => $cost,
+-            'calc_tax' => 'per_order'
+-        );
+-
+-        error_log("rate ditambahkan : " . print_r($rate, true));
+-
+-        // Register the rate
+-        $this->add_rate($rate);
+-    }
+-}
++<?php
++// namespace WooPaxelShipping\Method;
++
++if (! defined('ABSPATH')) {
++    exit; // Exit if accessed directly
++}
++
++if (! class_exists('WC_Shipping_Method')) {
++    return;
++}
++
++
++class WC_Paxel_Sameday_Shipping_Method extends WC_Shipping_Method
++{
++
++
++    protected $service_name = "SAMEDAY";
++    public function __construct($instance_id = 0)
++    {
++        parent::__construct($instance_id);
++        $this->id                 = 'appapp_paxel_sameday_shipping';
++        $this->method_title       = __('Paxel Sameday Shipping', 'woo-paxel-shipping');
++        $this->method_description = __('Paxel Sameday Shipping Method', 'woo-paxel-shipping');
++        $this->enabled            = "yes";
++        $this->title              = __('Paxel Sameday Shipping', 'woo-paxel-shipping');
++
++        $this->supports = array(
++            'shipping-zones',
++            'instance-settings',
++            'instance-settings-modal',
++        );
++
++        $this->init();
++    }
++
++    /**
++     * Initialize settings
++     */
++    public function init()
++    {
++        // Load the settings API
++        $this->init_form_fields();
++        $this->init_settings();
++
++        // Save settings in admin if you have any defined
++        add_action('woocommerce_update_options_shipping_' . $this->id, array($this, 'process_admin_options'));
++    }
++
++    /**
++     * Define settings field for this shipping
++     */
++    public function init_form_fields()
++    {
++        $this->form_fields = array(
++            'enabled' => array(
++                'title'   => __('Enable', 'woo-paxel-shipping'),
++                'type'    => 'checkbox',
++                'label'   => __('Enable Sameday Shipping', 'woo-paxel-shipping'),
++                'default' => 'yes'
++            ),
++            'title' => array(
++                'title'       => __('Method Title', 'woo-paxel-shipping'),
++                'type'        => 'text',
++                'description' => __('Title to be displayed on site', 'woo-paxel-shipping'),
++                'default'     => __('Sameday Shipping', 'woo-paxel-shipping')
++            )
++        );
++    }
++
++    private function save_picktime($data){
++        // error_log("simpan time detail " . json_encode($data['time_detail']));
++        WC()->session->set('paxel_time_detail', $data['time_detail']);
++    }
++
++    /**
++     * Calculate shipping cost
++     */
++    public function calculate_shipping($package = array())
++    {
++
++        $is_ok = PaxelApi::check_limit($package, $this->service_name);
++
++        if(!$is_ok){
++            return null;
++        }
++
++        $store_countr_state = get_option('woocommerce_default_country');
++        list($store_country_code, $store_state_code) = explode(':', $store_countr_state);
++
++        $store_states = WC()->countries->get_states($store_country_code);
++
++        // Get store address from WooCommerce settings
++        $store_address = array(
++            'address' => get_option('woocommerce_store_address') . " " . get_option('woocommerce_store_address_2'),
++            'city'      => get_option('woocommerce_store_city'),
++            'province'     => isset($store_states[$store_state_code]) ? $store_states[$store_state_code] : $store_state_code,
++            'zip_code'  => get_option('woocommerce_store_postcode'),
++            'district' => get_option('woocommerce_store_district'),
++            'village' => get_option('woocommerce_store_village')
++        );
++
++        $district = WC()->session->get('shipping_district');
++
++        $village = WC()->session->get('shipping_village');
++
++        $dest_states = WC()->countries->get_states($package['destination']['country']);
++        // Get destination address from $package (samakan struktur)
++        $destination = array(
++            'address'  => ($package['destination']['address'] ?? '') . ' ' . ($package['destination']['address_2'] ?? ''),
++            'city'     => $package['destination']['city'] ?? '',
++            'province' => $dest_states[$package['destination']['state']] ?? $package['destination']['state'],   // pakai state dari $package
++            'zip_code' => $package['destination']['postcode'] ?? '',
++            'district' => $district, // optional, bisa dikosongkan
++            'village'  => $village,  // optional
++        );
++
++        // =====================
++        // Hitung total weight & dimension
++        // =====================
++        $total_weight = 0;
++        $total_length = $total_width = $total_height = 0;
++
++        foreach ($package['contents'] as $item) {
++            /** @var WC_Product $product */
++            $product = $item['data'];
++            $qty     = $item['quantity'];
++
++            // weight
++            $weight = floatval($product->get_weight()); // dalam kg (default WooCommerce)
++            $total_weight += $weight * $qty;
++
++            // dimension
++            $length = floatval($product->get_length());
++            $width  = floatval($product->get_width());
++            $height = floatval($product->get_height());
++
++            // untuk kesederhanaan → ambil dimensi terbesar
++            $total_length = $length;
++            $total_width  = $width;
++            $total_height = $height;
++        }
++
++        // Format dimension "PxLxT"
++        $dimension_total = "{$total_length}x{$total_width}x{$total_height}";
++
++        // =====================
++        // Panggil API Paxel
++        // =====================
++        $rate_check = PaxelApi::check_rate(
++            $store_address,
++            $destination,
++            $this->service_name,
++            $total_weight > 1 ? $total_weight : 1, // minimal 1kg
++            $dimension_total ?: "10x10x10"
++        );
++
++        error_log("hasil check_rate : " . print_r($rate_check, true));
++
++
++        if($rate_check == false){
++            return null;
++        }
++
++        $this->save_picktime($rate_check);
++
++        $cost = ($rate_check['fixed_price'] ?? 0) + paxel_extra_fee();
++
++        $rate = array(
++            'id'    => $this->id,
++            'label' => $this->title,
++            'cost'  => $cost,
++            'calc_tax' => 'per_order'
++        );
++
++        error_log("rate ditambahkan : " . print_r($rate, true));
++
++        // Register the rate
++        $this->add_rate($rate);
++    }
++}
+diff -ru o/woo-paxel-shipping/woo-paxel-shipping.php woo-paxel-shipping/woo-paxel-shipping.php
+--- o/woo-paxel-shipping/woo-paxel-shipping.php	2026-11-04 14:05:12.000000000 +0700
++++ woo-paxel-shipping/woo-paxel-shipping.php	2026-11-04 14:07:24.798440500 +0700
+@@ -2,7 +2,7 @@
+ /*
+ Plugin Name: Paxel Shipping
+ Description: Tambahan shipping method dari Paxel
+-Version: 1.0.2
++Version: 1.0.3
+ Author: Appapp ID
+ */
+ 
+@@ -144,6 +144,12 @@
+     return substr($digits, 0, 15);
+ }
+ 
++// Biaya tambahan tetap (Rp) di atas tarif Paxel (menu Paxel Shipping > Pengaturan)
++function paxel_extra_fee()
++{
++    return max(0, (int) get_option('appapp_paxel_extra_fee', 0));
++}
++
+ // Apakah order memakai salah satu shipping method Paxel
+ function paxel_order_has_paxel($order)
+ {

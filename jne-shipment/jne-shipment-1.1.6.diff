@@ -1,0 +1,368 @@
+diff -ru o/jne-shipment/admin/css/admin.css jne-shipment/admin/css/admin.css
+--- o/jne-shipment/admin/css/admin.css	2026-10-21 22:18:48.000000000 +0700
++++ jne-shipment/admin/css/admin.css	2026-10-29 09:46:38.712630300 +0700
+@@ -32,3 +32,13 @@
+ .wc-action-button-jne_ship::after { content: "" !important; }
+ .wc-action-button-jne_ship.jne-busy { opacity: .5; pointer-events: none; }
+ .jne-truck-icon { display: inline-block; width: 16px; height: 16px; margin: 0 6px -3px 0; }
++
++/* Pickup date/time dialog ("Kirim JNE" confirmation). */
++.jne-pickup-overlay { position: fixed; inset: 0; z-index: 100000; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
++.jne-pickup-dialog { background: #fff; border-radius: 4px; box-shadow: 0 5px 30px rgba(0,0,0,.3); width: 100%; max-width: 380px; padding: 16px 20px; }
++.jne-pickup-dialog h2 { margin: 0 0 12px; font-size: 15px; }
++.jne-pickup-dialog label { display: block; font-weight: 600; margin-bottom: 4px; }
++.jne-pickup-dialog input[type=date],
++.jne-pickup-dialog input[type=time] { width: 100%; }
++.jne-pickup-error { color: #d63638; margin: 4px 0; }
++.jne-pickup-actions { display: flex; justify-content: flex-end; gap: 8px; margin: 16px 0 0; }
+diff -ru o/jne-shipment/admin/js/order-list.js jne-shipment/admin/js/order-list.js
+--- o/jne-shipment/admin/js/order-list.js	2026-10-27 01:54:16.000000000 +0700
++++ jne-shipment/admin/js/order-list.js	2026-10-29 09:47:08.799903500 +0700
+@@ -5,8 +5,8 @@
+ 
+ 	var i18n = JNEOrderMeta.i18n || {};
+ 
+-	function post(action, orderId) {
+-		return $.post(JNEOrderMeta.ajax_url, { action: action, nonce: JNEOrderMeta.nonce, order_id: orderId });
++	function post(action, orderId, extra) {
++		return $.post(JNEOrderMeta.ajax_url, $.extend({ action: action, nonce: JNEOrderMeta.nonce, order_id: orderId }, extra || {}));
+ 	}
+ 
+ 	// "Kirim JNE" (truck) button in the WooCommerce order list Actions column.
+@@ -30,30 +30,29 @@
+ 			}
+ 
+ 			var d = resp.data;
+-			var summary = i18n.confirm + '\n\n' +
+-				'Order #' + d.order_number + '\n' +
+-				'Penerima: ' + d.receiver + ' (' + d.city + ')\n' +
+-				'Kode Tujuan: ' + d.destination + '\n' +
+-				'Layanan: ' + d.service + '\n' +
+-				'Berat: ' + d.weight + ' kg\n' +
+-				'Jadwal Pickup: ' + d.pickup;
+-
+-			if (!window.confirm(summary)) {
+-				$btn.removeClass('jne-busy');
+-				return;
+-			}
+-
+-			$btn.attr('title', i18n.sending);
+-			post('jne_shipment_generate_awb', orderId).done(function (res) {
+-				if (res.success) {
+-					window.alert(i18n.success + res.data.awb);
+-					window.location.reload();
+-				} else {
+-					window.alert(i18n.failed + (res.data && res.data.message ? res.data.message : ''));
++			var summary = [
++				'Order #' + d.order_number,
++				'Penerima: ' + d.receiver + ' (' + d.city + ')',
++				'Kode Tujuan: ' + d.destination,
++				'Layanan: ' + d.service,
++				'Berat: ' + d.weight + ' kg'
++			];
++
++			window.JNEPickupDialog.open(summary, { date: d.pickup_date, time: d.pickup_time }).done(function (pickup) {
++				$btn.attr('title', i18n.sending);
++				post('jne_shipment_generate_awb', orderId, pickup).done(function (res) {
++					if (res.success) {
++						window.alert(i18n.success + res.data.awb);
++						window.location.reload();
++					} else {
++						window.alert(i18n.failed + (res.data && res.data.message ? res.data.message : ''));
++						$btn.removeClass('jne-busy');
++					}
++				}).fail(function () {
++					window.alert(i18n.request_fail);
+ 					$btn.removeClass('jne-busy');
+-				}
++				});
+ 			}).fail(function () {
+-				window.alert(i18n.request_fail);
+ 				$btn.removeClass('jne-busy');
+ 			});
+ 		}).fail(function () {
+diff -ru o/jne-shipment/admin/js/order-meta.js jne-shipment/admin/js/order-meta.js
+--- o/jne-shipment/admin/js/order-meta.js	2026-10-21 22:18:48.000000000 +0700
++++ jne-shipment/admin/js/order-meta.js	2026-10-29 09:47:14.798087300 +0700
+@@ -59,21 +59,27 @@
+ 
+ 	$('#jne-generate-awb-btn').on('click', function () {
+ 		var $btn = $(this);
+-		if (!window.confirm(JNEOrderMeta.i18n.confirm)) return;
+-		showResult(JNEOrderMeta.i18n.sending, true);
+-		// Save the (possibly edited) form first so the AWB uses what is shown.
+-		post('jne_shipment_save_meta', {
+-			destination_code: $('#jne_destination_code').val(),
+-			service_code: $('#jne_service_code').val(),
+-			weight: currentWeight()
+-		}, $btn).then(function () {
+-			return post('jne_shipment_generate_awb', {}, $btn);
+-		}).done(function (resp) {
+-			showResult(resp.data.message, resp.success);
+-			if (resp.success) {
+-				$('#jne_awb').val(resp.data.awb);
+-				setTimeout(function () { location.reload(); }, 800);
+-			}
++		var summary = [
++			'Kode Tujuan: ' + ($('#jne_destination_code').val() || '-'),
++			'Layanan: ' + ($('#jne_service_code').val() || '-'),
++			'Berat: ' + currentWeight() + ' kg'
++		];
++		window.JNEPickupDialog.open(summary).done(function (pickup) {
++			showResult(JNEOrderMeta.i18n.sending, true);
++			// Save the (possibly edited) form first so the AWB uses what is shown.
++			post('jne_shipment_save_meta', {
++				destination_code: $('#jne_destination_code').val(),
++				service_code: $('#jne_service_code').val(),
++				weight: currentWeight()
++			}, $btn).then(function () {
++				return post('jne_shipment_generate_awb', pickup, $btn);
++			}).done(function (resp) {
++				showResult(resp.data.message, resp.success);
++				if (resp.success) {
++					$('#jne_awb').val(resp.data.awb);
++					setTimeout(function () { location.reload(); }, 800);
++				}
++			});
+ 		});
+ 	});
+ 
+Only in jne-shipment/admin/js: pickup-dialog.js
+diff -ru o/jne-shipment/includes/class-jne-ajax.php jne-shipment/includes/class-jne-ajax.php
+--- o/jne-shipment/includes/class-jne-ajax.php	2026-10-27 01:54:14.000000000 +0700
++++ jne-shipment/includes/class-jne-ajax.php	2026-10-29 09:47:38.490336700 +0700
+@@ -63,6 +63,9 @@
+ 				'service'      => $payload['SERVICE_CODE'],
+ 				'weight'       => $payload['WEIGHT'],
+ 				'pickup'       => $payload['PICKUP_DATE'] . ' ' . $payload['PICKUP_TIME'],
++				// Defaults for the pickup dialog (HTML date/time input formats).
++				'pickup_date'  => JNE_Shipment_Order_Meta::pickup_dialog_defaults()['date'],
++				'pickup_time'  => $payload['PICKUP_TIME'],
+ 			)
+ 		);
+ 	}
+@@ -119,7 +122,16 @@
+ 		$this->verify();
+ 		$order_id = isset( $_POST['order_id'] ) ? absint( $_POST['order_id'] ) : 0;
+ 
+-		$result = JNE_Shipment_Order_Meta::generate_awb_for_order( $order_id );
++		// Pickup date/time chosen in the "Kirim JNE" dialog.
++		$pickup = JNE_Shipment_Order_Data::parse_pickup(
++			isset( $_POST['pickup_date'] ) ? sanitize_text_field( wp_unslash( $_POST['pickup_date'] ) ) : '',
++			isset( $_POST['pickup_time'] ) ? sanitize_text_field( wp_unslash( $_POST['pickup_time'] ) ) : ''
++		);
++		if ( is_wp_error( $pickup ) ) {
++			wp_send_json_error( array( 'message' => $pickup->get_error_message() ) );
++		}
++
++		$result = JNE_Shipment_Order_Meta::generate_awb_for_order( $order_id, $pickup );
+ 
+ 		if ( is_wp_error( $result ) ) {
+ 			wp_send_json_error( array( 'message' => $result->get_error_message() ) );
+diff -ru o/jne-shipment/includes/class-jne-order-data.php jne-shipment/includes/class-jne-order-data.php
+--- o/jne-shipment/includes/class-jne-order-data.php	2026-10-27 02:29:06.000000000 +0700
++++ jne-shipment/includes/class-jne-order-data.php	2026-10-29 09:48:24.920603100 +0700
+@@ -255,15 +255,9 @@
+ 			'zip'      => get_option( 'jne_shipment_shipper_zip', '' ),
+ 		);
+ 
+-		// Pickup time from settings (HH:MM); falls back to the current time.
+-		// When today's pickup time has already passed, schedule tomorrow so
+-		// JNE never receives a pickup in the past.
+-		$now                    = time();
+-		$pickup_time            = trim( (string) get_option( 'jne_shipment_shipper_pickup_time', '' ) );
+-		$shipper['pickup_time'] = preg_match( '/^([01]\d|2[0-3]):[0-5]\d/', $pickup_time ) ? substr( $pickup_time, 0, 5 ) : wp_date( 'H:i', $now );
+-		$shipper['pickup_date'] = $shipper['pickup_time'] < wp_date( 'H:i', $now )
+-			? wp_date( 'd-m-Y', $now + DAY_IN_SECONDS )
+-			: wp_date( 'd-m-Y', $now );
++		$pickup                 = self::get_default_pickup();
++		$shipper['pickup_time'] = $pickup['time'];
++		$shipper['pickup_date'] = $pickup['date'];
+ 
+ 		$fallbacks = array(
+ 			'name'     => get_bloginfo( 'name' ),
+@@ -297,10 +291,65 @@
+ 	}
+ 
+ 	/**
++	 * Default pickup schedule: array( 'date' => 'd-m-Y', 'time' => 'H:i' ).
++	 * Pickup time from settings (HH:MM); falls back to the current time.
++	 * When today's pickup time has already passed, schedule tomorrow so
++	 * JNE never receives a pickup in the past.
++	 */
++	public static function get_default_pickup() {
++		$now         = time();
++		$pickup_time = trim( (string) get_option( 'jne_shipment_shipper_pickup_time', '' ) );
++		$pickup_time = preg_match( '/^([01]\d|2[0-3]):[0-5]\d/', $pickup_time ) ? substr( $pickup_time, 0, 5 ) : wp_date( 'H:i', $now );
++
++		return array(
++			'date' => $pickup_time < wp_date( 'H:i', $now ) ? wp_date( 'd-m-Y', $now + DAY_IN_SECONDS ) : wp_date( 'd-m-Y', $now ),
++			'time' => $pickup_time,
++		);
++	}
++
++	/**
++	 * Validates the pickup date (YYYY-MM-DD) and time (HH:MM) chosen in the
++	 * "Kirim JNE" dialog. Returns array( 'date' => 'd-m-Y', 'time' => 'H:i' )
++	 * in JNE format, or a WP_Error. Empty values are left out (defaults apply).
++	 */
++	public static function parse_pickup( $date, $time ) {
++		$pickup = array();
++		$date   = trim( (string) $date );
++		$time   = trim( (string) $time );
++		$today  = wp_date( 'Y-m-d' );
++
++		if ( '' !== $date ) {
++			$dt = DateTimeImmutable::createFromFormat( '!Y-m-d', $date, wp_timezone() );
++			if ( ! $dt || $dt->format( 'Y-m-d' ) !== $date ) {
++				return new WP_Error( 'jne_pickup_date_invalid', __( 'Tanggal pickup tidak valid.', 'jne-shipment' ) );
++			}
++			if ( $date < $today ) {
++				return new WP_Error( 'jne_pickup_date_past', __( 'Tanggal pickup tidak boleh sebelum hari ini.', 'jne-shipment' ) );
++			}
++			$pickup['date'] = $dt->format( 'd-m-Y' );
++		}
++
++		if ( '' !== $time ) {
++			if ( ! preg_match( '/^([01]\d|2[0-3]):[0-5]\d/', $time ) ) {
++				return new WP_Error( 'jne_pickup_time_invalid', __( 'Jam pickup tidak valid.', 'jne-shipment' ) );
++			}
++			$pickup['time'] = substr( $time, 0, 5 );
++
++			// 5 minutes of slack: the dialog may default to "now" and sit open a bit.
++			if ( $date === $today && $pickup['time'] < wp_date( 'H:i', time() - 5 * MINUTE_IN_SECONDS ) ) {
++				return new WP_Error( 'jne_pickup_time_past', __( 'Jam pickup hari ini sudah lewat. Pilih jam lain atau tanggal besok.', 'jne-shipment' ) );
++			}
++		}
++
++		return $pickup;
++	}
++
++	/**
+ 	 * Builds the Pickup/Cashless body for an order. Returns the payload array
+ 	 * or a WP_Error listing every mandatory field still empty.
++	 * $pickup may override 'date' (d-m-Y) and 'time' (H:i), see parse_pickup().
+ 	 */
+-	public static function build_pickup_payload( WC_Order $order, $data = null ) {
++	public static function build_pickup_payload( WC_Order $order, $data = null, $pickup = array() ) {
+ 		$data     = $data ? $data : self::get_shipment_data( $order );
+ 		$origin   = get_option( 'jne_shipment_origin_code', '' );
+ 		$shipper  = self::get_shipper();
+@@ -315,8 +364,8 @@
+ 
+ 		$args = array(
+ 			'PICKUP_NAME'      => $shipper['name'],
+-			'PICKUP_DATE'      => $shipper['pickup_date'],
+-			'PICKUP_TIME'      => $shipper['pickup_time'],
++			'PICKUP_DATE'      => ! empty( $pickup['date'] ) ? $pickup['date'] : $shipper['pickup_date'],
++			'PICKUP_TIME'      => ! empty( $pickup['time'] ) ? $pickup['time'] : $shipper['pickup_time'],
+ 			'PICKUP_PIC'       => $shipper['name'],
+ 			'PICKUP_PIC_PHONE' => $shipper_phone,
+ 			'PICKUP_ADDRESS'   => $shipper['address'],
+diff -ru o/jne-shipment/includes/class-jne-order-meta.php jne-shipment/includes/class-jne-order-meta.php
+--- o/jne-shipment/includes/class-jne-order-meta.php	2026-10-27 01:54:44.000000000 +0700
++++ jne-shipment/includes/class-jne-order-meta.php	2026-10-29 09:47:31.409461800 +0700
+@@ -178,22 +178,45 @@
+ 			'ajax_url' => admin_url( 'admin-ajax.php' ),
+ 			'nonce'    => wp_create_nonce( 'jne_shipment_admin' ),
+ 			'i18n'     => array(
+-				'loading'      => __( 'Menyiapkan data kiriman...', 'jne-shipment' ),
+-				'confirm'      => __( 'Kirim order ini dengan JNE dan buat resi sekarang?', 'jne-shipment' ),
+-				'sending'      => __( 'Membuat resi JNE...', 'jne-shipment' ),
+-				'success'      => __( 'Resi JNE berhasil dibuat: ', 'jne-shipment' ),
+-				'failed'       => __( 'Gagal: ', 'jne-shipment' ),
+-				'request_fail' => __( 'Request gagal.', 'jne-shipment' ),
++				'loading'         => __( 'Menyiapkan data kiriman...', 'jne-shipment' ),
++				'confirm'         => __( 'Kirim order ini dengan JNE dan buat resi sekarang?', 'jne-shipment' ),
++				'sending'         => __( 'Membuat resi JNE...', 'jne-shipment' ),
++				'success'         => __( 'Resi JNE berhasil dibuat: ', 'jne-shipment' ),
++				'failed'          => __( 'Gagal: ', 'jne-shipment' ),
++				'request_fail'    => __( 'Request gagal.', 'jne-shipment' ),
++				'pickup_date'     => __( 'Tanggal Pickup', 'jne-shipment' ),
++				'pickup_time'     => __( 'Jam Pickup', 'jne-shipment' ),
++				'pickup_required' => __( 'Tanggal dan jam pickup wajib diisi.', 'jne-shipment' ),
++				'pickup_past'     => __( 'Tanggal pickup tidak boleh sebelum hari ini.', 'jne-shipment' ),
++				'cancel'          => __( 'Batal', 'jne-shipment' ),
++				'send'            => __( 'Kirim JNE', 'jne-shipment' ),
+ 			),
++			// Defaults for the pickup dialog ("Jam Pickup" from settings).
++			'pickup'   => self::pickup_dialog_defaults(),
+ 		);
+ 
+-		wp_enqueue_script( 'jne-order-meta', JNE_SHIPMENT_URL . 'admin/js/order-meta.js', array( 'jquery' ), JNE_SHIPMENT_VERSION, true );
++		wp_enqueue_script( 'jne-pickup-dialog', JNE_SHIPMENT_URL . 'admin/js/pickup-dialog.js', array( 'jquery' ), JNE_SHIPMENT_VERSION, true );
++		wp_enqueue_script( 'jne-order-meta', JNE_SHIPMENT_URL . 'admin/js/order-meta.js', array( 'jquery', 'jne-pickup-dialog' ), JNE_SHIPMENT_VERSION, true );
+ 		wp_localize_script( 'jne-order-meta', 'JNEOrderMeta', $localized );
+ 		wp_enqueue_script( 'jne-order-list', JNE_SHIPMENT_URL . 'admin/js/order-list.js', array( 'jquery', 'jne-order-meta' ), JNE_SHIPMENT_VERSION, true );
+ 		wp_enqueue_script( 'jne-region-autocomplete', JNE_SHIPMENT_URL . 'admin/js/region-autocomplete.js', array( 'jquery' ), JNE_SHIPMENT_VERSION, true );
+ 		wp_enqueue_style( 'jne-admin', JNE_SHIPMENT_URL . 'admin/css/admin.css', array(), JNE_SHIPMENT_VERSION );
+ 	}
+ 
++	/**
++	 * Default date/time for the "Kirim JNE" pickup dialog, in the HTML
++	 * input formats (Y-m-d / H:i). min_date stops picking a past day.
++	 */
++	public static function pickup_dialog_defaults() {
++		$pickup = JNE_Shipment_Order_Data::get_default_pickup();
++		$date   = DateTimeImmutable::createFromFormat( '!d-m-Y', $pickup['date'], wp_timezone() );
++		return array(
++			'date'     => $date ? $date->format( 'Y-m-d' ) : wp_date( 'Y-m-d' ),
++			'time'     => $pickup['time'],
++			'min_date' => wp_date( 'Y-m-d' ),
++		);
++	}
++
+ 	public function render_meta_box( $post_or_order ) {
+ 		$order = $post_or_order instanceof WC_Order ? $post_or_order : wc_get_order( $post_or_order->ID );
+ 		if ( ! $order ) {
+@@ -457,7 +480,7 @@
+ 	 * Returns true on success, or a WP_Error describing why it failed (never
+ 	 * throws) — callers decide how to surface that (AJAX response vs. log).
+ 	 */
+-	public static function generate_awb_for_order( $order_id ) {
++	public static function generate_awb_for_order( $order_id, $pickup = array() ) {
+ 		$order = wc_get_order( $order_id );
+ 		if ( ! $order ) {
+ 			return new WP_Error( 'jne_order_not_found', __( 'Order tidak ditemukan.', 'jne-shipment' ) );
+@@ -475,7 +498,7 @@
+ 			return new WP_Error( 'jne_destination_ambiguous', __( 'Alamat order cocok dengan beberapa kecamatan JNE. Buka order dan pilih Kode Tujuan terlebih dahulu.', 'jne-shipment' ) );
+ 		}
+ 
+-		$args = JNE_Shipment_Order_Data::build_pickup_payload( $order, $data );
++		$args = JNE_Shipment_Order_Data::build_pickup_payload( $order, $data, $pickup );
+ 		if ( is_wp_error( $args ) ) {
+ 			JNE_Shipment_Logger::log( 'error', 'awb', $args->get_error_message(), array(), $order_id );
+ 			return $args;
+diff -ru o/jne-shipment/includes/class-jne-settings.php jne-shipment/includes/class-jne-settings.php
+--- o/jne-shipment/includes/class-jne-settings.php	2026-10-27 01:54:00.000000000 +0700
++++ jne-shipment/includes/class-jne-settings.php	2026-10-29 09:48:14.072007200 +0700
+@@ -166,7 +166,7 @@
+ 				'id'                => 'jne_shipment_shipper_pickup_time',
+ 				'type'              => 'time',
+ 				'css'               => 'width:120px;',
+-				'desc'              => __( 'Jam kurir JNE menjemput paket (dikirim sebagai PICKUP_TIME, format HH:MM, dengan TYPE = PICKUP). Kosongkan untuk memakai jam saat resi dibuat.', 'jne-shipment' ),
++				'desc'              => __( 'Jam kurir JNE menjemput paket (dikirim sebagai PICKUP_TIME, format HH:MM, dengan TYPE = PICKUP). Jadi default di popup "Kirim JNE" (tanggal & jam bisa diubah per order). Kosongkan untuk memakai jam saat ini.', 'jne-shipment' ),
+ 				'desc_tip'          => true,
+ 				'custom_attributes' => array( 'step' => 60 ),
+ 			),
+diff -ru o/jne-shipment/jne-shipment.php jne-shipment/jne-shipment.php
+--- o/jne-shipment/jne-shipment.php	2026-10-27 02:28:16.000000000 +0700
++++ jne-shipment/jne-shipment.php	2026-10-29 09:48:14.354556800 +0700
+@@ -3,7 +3,7 @@
+  * Plugin Name: JNE Shipment for WooCommerce
+  * Plugin URI: https://appapp.id
+  * Description: Integrasi JNE (Cek Tarif, Tracking, Generate AWB) untuk WooCommerce. Konfigurasi via WooCommerce Settings, log global & per-order, auto update status via cron queue, dan dukungan REST API.
+- * Version: 1.1.5
++ * Version: 1.1.6
+  * Author: Appapp.id
+  * Text Domain: jne-shipment
+  * Domain Path: /languages
+@@ -16,7 +16,7 @@
+ 	exit;
+ }
+ 
+-define( 'JNE_SHIPMENT_VERSION', '1.1.5' );
++define( 'JNE_SHIPMENT_VERSION', '1.1.6' );
+ define( 'JNE_SHIPMENT_FILE', __FILE__ );
+ define( 'JNE_SHIPMENT_PATH', plugin_dir_path( __FILE__ ) );
+ define( 'JNE_SHIPMENT_URL', plugin_dir_url( __FILE__ ) );

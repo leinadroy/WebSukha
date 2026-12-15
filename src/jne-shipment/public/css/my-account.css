@@ -1,0 +1,19 @@
+.jne-shipment-table td { vertical-align: middle; }
+
+.jne-tracking-timeline { list-style: none; margin: 0; padding: 0; border-left: 3px solid #ddd; }
+.jne-tracking-timeline li { position: relative; padding: 8px 0 8px 20px; }
+.jne-tracking-timeline li::before {
+	content: '';
+	position: absolute;
+	left: -8px;
+	top: 14px;
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	background: #7f7f7f;
+}
+.jne-tracking-timeline li:first-child::before { background: #2e7d32; }
+.jne-tracking-timeline .jne-history-date { display: block; font-weight: 600; font-size: 12px; color: #555; }
+.jne-tracking-timeline .jne-history-desc { display: block; }
+
+#jne-customer-result { padding: 8px 0; font-weight: 600; }

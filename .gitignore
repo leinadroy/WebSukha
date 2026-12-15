@@ -1,0 +1,16 @@
+# Data sensitif: laporan order, data produksi, payload berisi API key & data customer
+*.xlsx
+*.xls
+*.csv
+!src/**/data/*.csv.gz
+*.pdf
+contoh_payload_ke_api.txt
+*.env
+wp-config.php
+
+# Sistem / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/

@@ -1,0 +1,34 @@
+.jne-meta-box p { margin-bottom: 10px; }
+.jne-meta-box label { display: block; margin-bottom: 3px; }
+.jne-tracking-history { max-height: 180px; overflow-y: auto; border: 1px solid #ddd; padding: 6px 10px; background: #fafafa; font-size: 12px; }
+.jne-tracking-history li { margin-bottom: 6px; list-style: disc; margin-left: 14px; }
+.jne-history-date { font-weight: 600; }
+
+.jne-log-level { padding: 2px 8px; border-radius: 3px; font-size: 11px; font-weight: 600; color: #fff; }
+.jne-log-level-error { background: #d63638; }
+.jne-log-level-minimal { background: #2271b1; }
+.jne-log-level-debug { background: #996800; }
+.jne-log-level-verbose { background: #787c82; }
+
+.jne-actions .button { margin-right: 4px; margin-bottom: 4px; }
+
+.jne-badge { display: inline-block; font-size: 10px; padding: 2px 6px; border-radius: 3px; margin-left: 4px; vertical-align: middle; }
+.jne-badge-auto { background: #d4f4dd; color: #1e7e34; }
+.jne-badge-service { background: #e7f0fd; color: #1a4d8f; margin: 2px 4px 2px 0; padding: 4px 10px; font-size: 12px; }
+#jne-tariff-options ul { background: #fafafa; border: 1px solid #ddd; padding: 8px 8px 8px 24px; }
+#jne-tariff-options li:hover { background: #eef; }
+
+.jne-receiver-summary { background: #f6f7f7; border: 1px solid #dcdcde; border-radius: 3px; padding: 8px 10px; margin-bottom: 10px; font-size: 12px; line-height: 1.5; }
+.jne-muted { color: #646970; }
+.jne-missing-notice { background: #fcf0f1; border-left: 4px solid #d63638; padding: 6px 8px; margin: 8px 0; font-size: 12px; }
+
+/* Truck icon: "Kirim JNE" button in order list & meta box. */
+.wc-action-button-jne_ship::after,
+.jne-truck-icon {
+	-webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 5h12v10H2zM15 8h3.6l3.4 4.2V15h-7z'/%3E%3Ccircle cx='6.5' cy='17.5' r='2.3'/%3E%3Ccircle cx='17.5' cy='17.5' r='2.3'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+	mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 5h12v10H2zM15 8h3.6l3.4 4.2V15h-7z'/%3E%3Ccircle cx='6.5' cy='17.5' r='2.3'/%3E%3Ccircle cx='17.5' cy='17.5' r='2.3'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+	background-color: currentColor;
+}
+.wc-action-button-jne_ship::after { content: "" !important; }
+.wc-action-button-jne_ship.jne-busy { opacity: .5; pointer-events: none; }
+.jne-truck-icon { display: inline-block; width: 16px; height: 16px; margin: 0 6px -3px 0; }

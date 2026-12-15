@@ -1,0 +1,248 @@
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/admin/js/order-list.js /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/admin/js/order-list.js
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/admin/js/order-list.js	2026-10-21 22:18:48.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/admin/js/order-list.js	2026-10-27 01:54:16.634123900 +0700
+@@ -35,7 +35,8 @@
+ 				'Penerima: ' + d.receiver + ' (' + d.city + ')\n' +
+ 				'Kode Tujuan: ' + d.destination + '\n' +
+ 				'Layanan: ' + d.service + '\n' +
+-				'Berat: ' + d.weight + ' kg';
++				'Berat: ' + d.weight + ' kg\n' +
++				'Jadwal Pickup: ' + d.pickup;
+ 
+ 			if (!window.confirm(summary)) {
+ 				$btn.removeClass('jne-busy');
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-admin-pages.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-admin-pages.php
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-admin-pages.php	2026-10-21 22:18:48.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-admin-pages.php	2026-10-27 01:54:54.691264100 +0700
+@@ -109,6 +109,7 @@
+ 						<th><?php esc_html_e( 'Order', 'jne-shipment' ); ?></th>
+ 						<th><?php esc_html_e( 'Pelanggan', 'jne-shipment' ); ?></th>
+ 						<th><?php esc_html_e( 'AWB', 'jne-shipment' ); ?></th>
++						<th><?php esc_html_e( 'Jam Pickup', 'jne-shipment' ); ?></th>
+ 						<th><?php esc_html_e( 'Status Order', 'jne-shipment' ); ?></th>
+ 						<th><?php esc_html_e( 'Status JNE', 'jne-shipment' ); ?></th>
+ 						<th><?php esc_html_e( 'Terakhir Update', 'jne-shipment' ); ?></th>
+@@ -117,7 +118,7 @@
+ 				</thead>
+ 				<tbody>
+ 					<?php if ( empty( $orders ) ) : ?>
+-						<tr><td colspan="7"><?php esc_html_e( 'Tidak ada order dengan AWB JNE ditemukan.', 'jne-shipment' ); ?></td></tr>
++						<tr><td colspan="8"><?php esc_html_e( 'Tidak ada order dengan AWB JNE ditemukan.', 'jne-shipment' ); ?></td></tr>
+ 					<?php else : ?>
+ 						<?php foreach ( $orders as $order ) : ?>
+ 							<?php
+@@ -126,11 +127,13 @@
+ 							$last_desc    = $order->get_meta( '_jne_last_status_desc' );
+ 							$can_cancel   = ! in_array( strtoupper( (string) $jne_status ), array( 'ON PROCESS', 'ON TRANSIT', 'DELIVERED' ), true );
+ 							$is_delivered = 'jne-delivered' === $order->get_status();
++							$pickup       = JNE_Shipment_Order_Data::get_pickup_schedule( $order );
+ 							?>
+ 							<tr data-order-id="<?php echo esc_attr( $order->get_id() ); ?>">
+ 								<td><a href="<?php echo esc_url( $order->get_edit_order_url() ); ?>">#<?php echo esc_html( $order->get_order_number() ); ?></a></td>
+ 								<td><?php echo esc_html( $order->get_formatted_billing_full_name() ); ?></td>
+ 								<td><?php echo esc_html( $awb ? $awb : '-' ); ?></td>
++								<td><?php echo esc_html( $pickup ? $pickup : '-' ); ?></td>
+ 								<td><?php echo esc_html( wc_get_order_status_name( $order->get_status() ) ); ?></td>
+ 								<td>
+ 									<?php echo esc_html( $jne_status ? $jne_status : __( 'Belum dicek', 'jne-shipment' ) ); ?>
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-ajax.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-ajax.php
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-ajax.php	2026-10-21 22:18:48.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-ajax.php	2026-10-27 01:54:14.346844400 +0700
+@@ -62,6 +62,7 @@
+ 				'destination'  => $payload['DESTINATION_CODE'],
+ 				'service'      => $payload['SERVICE_CODE'],
+ 				'weight'       => $payload['WEIGHT'],
++				'pickup'       => $payload['PICKUP_DATE'] . ' ' . $payload['PICKUP_TIME'],
+ 			)
+ 		);
+ 	}
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-api.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-api.php
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-api.php	2026-10-21 22:18:48.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-api.php	2026-10-27 01:54:11.967098700 +0700
+@@ -131,7 +131,7 @@
+ 	}
+ 
+ 	/**
+-	 * Generate AWB via Pickup/Cashless API (TYPE=DROP for e-commerce drop-off, no scheduled pickup).
++	 * Generate AWB via Pickup/Cashless API (TYPE=PICKUP: courier picks up at PICKUP_DATE/PICKUP_TIME).
+ 	 * $args should contain all mandatory pickup/cashless fields; see build_pickup_body().
+ 	 */
+ 	public static function generate_awb( $args, $order_id = null ) {
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-order-data.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-order-data.php
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-order-data.php	2026-10-26 21:57:50.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-order-data.php	2026-10-27 01:54:09.089300500 +0700
+@@ -277,6 +277,20 @@
+ 	}
+ 
+ 	/**
++	 * Pickup schedule sent to JNE for the order ("d-m-Y H:i"), saved when
++	 * the AWB is generated. Empty for orders without a generated AWB (or
++	 * generated before pickup time was stored).
++	 */
++	public static function get_pickup_schedule( WC_Order $order ) {
++		$time = (string) $order->get_meta( '_jne_pickup_time' );
++		if ( '' === $time ) {
++			return '';
++		}
++		$date = (string) $order->get_meta( '_jne_pickup_date' );
++		return trim( $date . ' ' . $time );
++	}
++
++	/**
+ 	 * Builds the Pickup/Cashless body for an order. Returns the payload array
+ 	 * or a WP_Error listing every mandatory field still empty.
+ 	 */
+@@ -337,7 +351,7 @@
+ 			'INSURANCE_FLAG'   => 'N',
+ 			'SPECIAL_INS'      => 'high value',
+ 			'MERCHANT_ID'      => $shipper['name'],
+-			'TYPE'             => 'DROP',
++			'TYPE'             => 'PICKUP',
+ 			'COD_FLAG'         => 'NO',
+ 		);
+ 
+@@ -346,6 +360,10 @@
+ 		 */
+ 		$args = apply_filters( 'jne_shipment_generate_awb_args', $args, $order );
+ 
++		// Shipments are always picked up by the courier at PICKUP_TIME, never
++		// dropped off: keep TYPE fixed even if a filter changed it.
++		$args['TYPE'] = 'PICKUP';
++
+ 		return self::finalize_payload( $args );
+ 	}
+ 
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-order-meta.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-order-meta.php
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-order-meta.php	2026-10-21 22:18:48.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-order-meta.php	2026-10-27 01:54:44.302961600 +0700
+@@ -13,6 +13,8 @@
+  *  _jne_status           string  (pending|shipping|delivered|cancelled)
+  *  _jne_last_status_desc string
+  *  _jne_tracking_history array (json)
++ *  _jne_pickup_date      string  (d-m-Y, PICKUP_DATE sent to JNE)
++ *  _jne_pickup_time      string  (H:i, PICKUP_TIME sent to JNE)
+  */
+ class JNE_Shipment_Order_Meta {
+ 
+@@ -31,6 +33,42 @@
+ 		add_action( 'woocommerce_checkout_order_processed', array( $this, 'populate_from_shipping_line' ), 10, 1 );
+ 		add_action( 'woocommerce_order_status_changed', array( $this, 'maybe_auto_generate_awb' ), 20, 4 );
+ 		add_filter( 'woocommerce_admin_order_actions', array( $this, 'add_list_ship_action' ), 20, 2 );
++
++		// "Jam Pickup" column in the WooCommerce order list (legacy & HPOS).
++		add_filter( 'manage_edit-shop_order_columns', array( $this, 'add_pickup_column' ), 20 );
++		add_action( 'manage_shop_order_posts_custom_column', array( $this, 'render_pickup_column' ), 20, 2 );
++		add_filter( 'manage_woocommerce_page_wc-orders_columns', array( $this, 'add_pickup_column' ), 20 );
++		add_action( 'manage_woocommerce_page_wc-orders_custom_column', array( $this, 'render_pickup_column' ), 20, 2 );
++	}
++
++	/**
++	 * Inserts the "Jam Pickup" column right after the order status column.
++	 */
++	public function add_pickup_column( $columns ) {
++		$new = array();
++		foreach ( $columns as $key => $label ) {
++			$new[ $key ] = $label;
++			if ( 'order_status' === $key ) {
++				$new['jne_pickup_time'] = __( 'Jam Pickup JNE', 'jne-shipment' );
++			}
++		}
++		if ( ! isset( $new['jne_pickup_time'] ) ) {
++			$new['jne_pickup_time'] = __( 'Jam Pickup JNE', 'jne-shipment' );
++		}
++		return $new;
++	}
++
++	/**
++	 * @param string       $column        Column id.
++	 * @param int|WC_Order $post_or_order Post ID (legacy) or order object (HPOS).
++	 */
++	public function render_pickup_column( $column, $post_or_order ) {
++		if ( 'jne_pickup_time' !== $column ) {
++			return;
++		}
++		$order    = $post_or_order instanceof WC_Order ? $post_or_order : wc_get_order( $post_or_order );
++		$schedule = $order ? JNE_Shipment_Order_Data::get_pickup_schedule( $order ) : '';
++		echo $schedule ? esc_html( $schedule ) : '&ndash;';
+ 	}
+ 
+ 	/**
+@@ -175,6 +213,7 @@
+ 		$history           = $order->get_meta( '_jne_tracking_history' );
+ 		$history           = is_array( $history ) ? $history : array();
+ 		$payload           = $awb ? null : JNE_Shipment_Order_Data::build_pickup_payload( $order, $data );
++		$pickup_schedule   = JNE_Shipment_Order_Data::get_pickup_schedule( $order );
+ 		$source_labels     = array(
+ 			'saved'    => __( 'Tersimpan', 'jne-shipment' ),
+ 			'manual'   => __( 'Diubah manual', 'jne-shipment' ),
+@@ -267,6 +306,17 @@
+ 				<label for="jne_awb"><strong><?php esc_html_e( 'Nomor Resi (AWB)', 'jne-shipment' ); ?></strong></label>
+ 				<input type="text" id="jne_awb" name="jne_awb" class="widefat" value="<?php echo esc_attr( $awb ); ?>" placeholder="Input manual atau generate" />
+ 			</p>
++			<p class="jne-pickup-info">
++				<strong><?php esc_html_e( 'Jam Pickup:', 'jne-shipment' ); ?></strong>
++				<?php if ( $pickup_schedule ) : ?>
++					<?php echo esc_html( $pickup_schedule ); ?>
++				<?php elseif ( ! $awb && is_array( $payload ) ) : ?>
++					<?php echo esc_html( $payload['PICKUP_DATE'] . ' ' . $payload['PICKUP_TIME'] ); ?>
++					<span class="jne-muted"><?php esc_html_e( '(rencana, dari pengaturan)', 'jne-shipment' ); ?></span>
++				<?php else : ?>
++					&ndash;
++				<?php endif; ?>
++			</p>
+ 			<p>
+ 				<button type="button" class="button" id="jne-save-awb-btn"><?php esc_html_e( 'Simpan AWB Manual', 'jne-shipment' ); ?></button>
+ 				<?php if ( ! $awb ) : ?>
+@@ -442,6 +492,8 @@
+ 		$order->update_meta_data( '_jne_service_code', $data['service_code'] );
+ 		$order->update_meta_data( '_jne_weight', $data['weight'] );
+ 		$order->update_meta_data( '_jne_order_ref', $args['ORDER_ID'] );
++		$order->update_meta_data( '_jne_pickup_date', $args['PICKUP_DATE'] );
++		$order->update_meta_data( '_jne_pickup_time', $args['PICKUP_TIME'] );
+ 		$order->save();
+ 
+ 		self::save_awb( $order_id, $result );
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-settings.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-settings.php
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/includes/class-jne-settings.php	2026-10-26 21:57:50.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/includes/class-jne-settings.php	2026-10-27 01:54:01.544219500 +0700
+@@ -162,12 +162,13 @@
+ 				'custom_attributes' => array( 'maxlength' => 5 ),
+ 			),
+ 			array(
+-				'title'    => __( 'Jam Pickup', 'jne-shipment' ),
+-				'id'       => 'jne_shipment_shipper_pickup_time',
+-				'type'     => 'time',
+-				'css'      => 'width:120px;',
+-				'desc'     => __( 'Dipakai untuk PICKUP_TIME (format HH:MM). Kosongkan untuk memakai jam saat resi dibuat.', 'jne-shipment' ),
+-				'desc_tip' => true,
++				'title'             => __( 'Jam Pickup', 'jne-shipment' ),
++				'id'                => 'jne_shipment_shipper_pickup_time',
++				'type'              => 'time',
++				'css'               => 'width:120px;',
++				'desc'              => __( 'Jam kurir JNE menjemput paket (dikirim sebagai PICKUP_TIME, format HH:MM, dengan TYPE = PICKUP). Kosongkan untuk memakai jam saat resi dibuat.', 'jne-shipment' ),
++				'desc_tip'          => true,
++				'custom_attributes' => array( 'step' => 60 ),
+ 			),
+ 			array( 'type' => 'sectionend', 'id' => 'jne_shipment_shipper' ),
+ 
+diff -ru /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/jne-shipment.php /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/jne-shipment.php
+--- /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/orig113/jne-shipment/jne-shipment.php	2026-10-26 21:58:00.000000000 +0700
++++ /c/Users/X1CARB~1/AppData/Local/Temp/claude/C--VibeCode-WebSukha/8f52fc7a-fc9d-4b68-96db-9452db944e0d/scratchpad/z113/jne-shipment/jne-shipment.php	2026-10-27 01:54:20.864148600 +0700
+@@ -3,7 +3,7 @@
+  * Plugin Name: JNE Shipment for WooCommerce
+  * Plugin URI: https://appapp.id
+  * Description: Integrasi JNE (Cek Tarif, Tracking, Generate AWB) untuk WooCommerce. Konfigurasi via WooCommerce Settings, log global & per-order, auto update status via cron queue, dan dukungan REST API.
+- * Version: 1.1.3
++ * Version: 1.1.4
+  * Author: Appapp.id
+  * Text Domain: jne-shipment
+  * Domain Path: /languages
+@@ -16,7 +16,7 @@
+ 	exit;
+ }
+ 
+-define( 'JNE_SHIPMENT_VERSION', '1.1.3' );
++define( 'JNE_SHIPMENT_VERSION', '1.1.4' );
+ define( 'JNE_SHIPMENT_FILE', __FILE__ );
+ define( 'JNE_SHIPMENT_PATH', plugin_dir_path( __FILE__ ) );
+ define( 'JNE_SHIPMENT_URL', plugin_dir_url( __FILE__ ) );

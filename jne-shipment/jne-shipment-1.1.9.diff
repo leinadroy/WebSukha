@@ -1,0 +1,88 @@
+diff -ru o/jne-shipment/includes/class-jne-order-meta.php jne-shipment/includes/class-jne-order-meta.php
+--- o/jne-shipment/includes/class-jne-order-meta.php	2026-10-30 09:09:10.361122500 +0700
++++ jne-shipment/includes/class-jne-order-meta.php	2026-10-30 09:08:54.533621900 +0700
+@@ -34,39 +34,48 @@
+ 		add_action( 'woocommerce_order_status_changed', array( $this, 'maybe_auto_generate_awb' ), 20, 4 );
+ 		add_filter( 'woocommerce_admin_order_actions', array( $this, 'add_list_ship_action' ), 20, 2 );
+ 
+-		// "Jam Pickup" column in the WooCommerce order list (legacy & HPOS).
+-		add_filter( 'manage_edit-shop_order_columns', array( $this, 'add_pickup_column' ), 20 );
+-		add_action( 'manage_shop_order_posts_custom_column', array( $this, 'render_pickup_column' ), 20, 2 );
+-		add_filter( 'manage_woocommerce_page_wc-orders_columns', array( $this, 'add_pickup_column' ), 20 );
+-		add_action( 'manage_woocommerce_page_wc-orders_custom_column', array( $this, 'render_pickup_column' ), 20, 2 );
++		// "Jam Pickup" & "No. AWB" columns in the WooCommerce order list (legacy & HPOS).
++		add_filter( 'manage_edit-shop_order_columns', array( $this, 'add_list_columns' ), 20 );
++		add_action( 'manage_shop_order_posts_custom_column', array( $this, 'render_list_column' ), 20, 2 );
++		add_filter( 'manage_woocommerce_page_wc-orders_columns', array( $this, 'add_list_columns' ), 20 );
++		add_action( 'manage_woocommerce_page_wc-orders_custom_column', array( $this, 'render_list_column' ), 20, 2 );
+ 	}
+ 
+ 	/**
+-	 * Inserts the "Jam Pickup" column right after the order status column.
++	 * Inserts the "Jam Pickup" and "No. AWB" columns right after the order
++	 * status column.
+ 	 */
+-	public function add_pickup_column( $columns ) {
++	public function add_list_columns( $columns ) {
++		$jne_columns = array(
++			'jne_pickup_time' => __( 'Jam Pickup JNE', 'jne-shipment' ),
++			'jne_awb'         => __( 'No. AWB JNE', 'jne-shipment' ),
++		);
+ 		$new = array();
+ 		foreach ( $columns as $key => $label ) {
+ 			$new[ $key ] = $label;
+ 			if ( 'order_status' === $key ) {
+-				$new['jne_pickup_time'] = __( 'Jam Pickup JNE', 'jne-shipment' );
++				$new += $jne_columns;
+ 			}
+ 		}
+-		if ( ! isset( $new['jne_pickup_time'] ) ) {
+-			$new['jne_pickup_time'] = __( 'Jam Pickup JNE', 'jne-shipment' );
+-		}
+-		return $new;
++		return $new + $jne_columns;
+ 	}
+ 
+ 	/**
+ 	 * @param string       $column        Column id.
+ 	 * @param int|WC_Order $post_or_order Post ID (legacy) or order object (HPOS).
+ 	 */
+-	public function render_pickup_column( $column, $post_or_order ) {
+-		if ( 'jne_pickup_time' !== $column ) {
++	public function render_list_column( $column, $post_or_order ) {
++		if ( 'jne_pickup_time' !== $column && 'jne_awb' !== $column ) {
+ 			return;
+ 		}
+-		$order    = $post_or_order instanceof WC_Order ? $post_or_order : wc_get_order( $post_or_order );
++		$order = $post_or_order instanceof WC_Order ? $post_or_order : wc_get_order( $post_or_order );
++
++		if ( 'jne_awb' === $column ) {
++			$awb = $order ? $order->get_meta( '_jne_awb' ) : '';
++			echo $awb ? '<strong class="jne-awb">' . esc_html( $awb ) . '</strong>' : '&ndash;';
++			return;
++		}
++
+ 		$schedule = $order ? JNE_Shipment_Order_Data::get_pickup_schedule( $order ) : '';
+ 		echo $schedule ? esc_html( $schedule ) : '&ndash;';
+ 	}
+diff -ru o/jne-shipment/jne-shipment.php jne-shipment/jne-shipment.php
+--- o/jne-shipment/jne-shipment.php	2026-10-30 09:09:10.727120000 +0700
++++ jne-shipment/jne-shipment.php	2026-10-30 09:09:01.104577700 +0700
+@@ -3,7 +3,7 @@
+  * Plugin Name: JNE Shipment for WooCommerce
+  * Plugin URI: https://appapp.id
+  * Description: Integrasi JNE (Cek Tarif, Tracking, Generate AWB) untuk WooCommerce. Konfigurasi via WooCommerce Settings, log global & per-order, auto update status via cron queue, dan dukungan REST API.
+- * Version: 1.1.8
++ * Version: 1.1.9
+  * Author: Appapp.id
+  * Text Domain: jne-shipment
+  * Domain Path: /languages
+@@ -16,7 +16,7 @@
+ 	exit;
+ }
+ 
+-define( 'JNE_SHIPMENT_VERSION', '1.1.8' );
++define( 'JNE_SHIPMENT_VERSION', '1.1.9' );
+ define( 'JNE_SHIPMENT_FILE', __FILE__ );
+ define( 'JNE_SHIPMENT_PATH', plugin_dir_path( __FILE__ ) );
+ define( 'JNE_SHIPMENT_URL', plugin_dir_url( __FILE__ ) );

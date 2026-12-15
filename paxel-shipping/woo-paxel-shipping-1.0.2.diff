@@ -1,0 +1,726 @@
+diff -ru o/woo-paxel-shipping/admin/setting-page.php woo-paxel-shipping/admin/setting-page.php
+--- o/woo-paxel-shipping/admin/setting-page.php	2026-11-04 14:01:20.691861400 +0700
++++ woo-paxel-shipping/admin/setting-page.php	2026-11-04 14:01:50.534966200 +0700
+@@ -119,7 +119,7 @@
+                     </th>
+                     <td>
+                         <?php if (defined('PAXEL_API_KEY')) { ?>
+-                            <p><?= PAXEL_API_KEY ?></p>
++                            <p><?= esc_html(paxel_mask_secret(PAXEL_API_KEY)) ?> <em>(tersimpan di wp-config.php)</em></p>
+                         <?php } else { ?>
+                             <p>Masukan api key Paxel anda ke wp-config.php dengan format seperti <code>define('PAXEL_API_KEY', "INI API KEY ANDA");</code></p>
+                         <?php } ?>
+@@ -131,7 +131,7 @@
+                     </th>
+                     <td>
+                         <?php if (defined('PAXEL_API_SECRET')) { ?>
+-                            <p><?= PAXEL_API_SECRET ?></p>
++                            <p><?= esc_html(paxel_mask_secret(PAXEL_API_SECRET)) ?> <em>(tersimpan di wp-config.php)</em></p>
+                         <?php } else { ?>
+                             <p>Masukan api secret Paxel anda ke wp-config.php dengan format seperti <code>define('PAXEL_API_SECRET', "INI API SECRET ANDA");</code></p>
+                         <?php } ?>
+@@ -171,6 +171,13 @@
+ <?php
+ }
+ 
++// Tampilkan 4 karakter awal saja, sisanya disamarkan
++function paxel_mask_secret($value)
++{
++    $value = (string) $value;
++    return substr($value, 0, 4) . str_repeat('•', 8);
++}
++
+ function render_paxel_shipping_logs()
+ {
+ ?>
+diff -ru o/woo-paxel-shipping/api/paxel-api.php woo-paxel-shipping/api/paxel-api.php
+--- o/woo-paxel-shipping/api/paxel-api.php	2026-11-04 14:01:20.788864300 +0700
++++ woo-paxel-shipping/api/paxel-api.php	2026-11-04 14:02:55.568024100 +0700
+@@ -139,7 +139,7 @@
+ 
+             if (!$order) {
+                 error_log("Order tidak ditemukan!");
+-                throw new WP_Error(400, 'Order tidak ditemukan!');
++                return new WP_Error(400, 'Order tidak ditemukan!');
+             }
+ 
+             $airwaybill_code = $order->get_meta('resi');
+@@ -163,7 +163,7 @@
+                 CURLOPT_RETURNTRANSFER => true,
+                 CURLOPT_ENCODING => '',
+                 CURLOPT_MAXREDIRS => 10,
+-                CURLOPT_TIMEOUT => 0,
++                CURLOPT_TIMEOUT => 30,
+                 CURLOPT_FOLLOWLOCATION => true,
+                 CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+                 CURLOPT_CUSTOMREQUEST => 'PUT',
+@@ -173,52 +173,56 @@
+ 
+             $response = curl_exec($curl);
+ 
+-            error_log(print_r(['res curl confirm' => $response], true));
++            return self::parse_curl_response($curl, $response, 'confirm_shipment', 'Berhasil melakukan confirm shipment');
++        } catch (\Throwable $th) {
++            $wp_file_logger->log($th->getMessage());
++            return new WP_Error(500, $th->getMessage());
++        }
++    }
+ 
+-            if (curl_errno($curl)) {
+-                $error_msg = curl_error($curl);
+-                curl_close($curl);
+-                // $wp_file_logger->log("Paxel API Error: " . esc_html($error_msg));
+-                $wp_file_logger->log("Paxel API Error: " . esc_html($error_msg));
+-                return false;
+-            }
++    /**
++     * Olah respon cURL Paxel (cancel / confirm).
++     * Sukses: array respon lengkap (status_code, message, data). Gagal: WP_Error.
++     */
++    private static function parse_curl_response($curl, $response, $context, $success_log)
++    {
++        global $wp_file_logger;
+ 
+-            $http_status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
++        if (curl_errno($curl)) {
++            $error_msg = curl_error($curl);
+             curl_close($curl);
+-            if ($http_status !== 200) {
+-                error_log($response);
+-                $wp_file_logger->log("[confirm_shipment]Paxel API gagal (HTTP $http_status).");
+-                return false;
+-            }
+-
+-            $data = json_decode($response, true);
+-
++            $wp_file_logger->log("Paxel API Error: " . esc_html($error_msg));
++            return new WP_Error(500, "Paxel API Error: " . $error_msg);
++        }
+ 
++        $http_status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
++        curl_close($curl);
+ 
+-            if (json_last_error() !== JSON_ERROR_NONE) {
+-                $wp_file_logger->log("Paxel API JSON Error: " . json_last_error_msg());
+-                return false;
+-            }
++        $data = json_decode($response, true);
+ 
+-            if (isset($data['error'])) {
+-                $wp_file_logger->log(print_r($data, true));
+-                return false;
+-            }
++        if ($http_status !== 200) {
++            $wp_file_logger->log("[$context]Paxel API gagal (HTTP $http_status): " . $response);
++            $message = is_array($data) && !empty($data['message']) ? $data['message'] : "HTTP $http_status";
++            return new WP_Error($http_status, "Paxel API gagal: " . (is_string($message) ? $message : wp_json_encode($message)));
++        }
+ 
+-            if ($data['status_code'] != 200) {
+-                // $wp_file_logger->log("Tidak dapat mengambil harga!");
+-                $wp_file_logger->log(print_r($data, true));
+-                return false;
+-            }
++        if (json_last_error() !== JSON_ERROR_NONE) {
++            $wp_file_logger->log("Paxel API JSON Error: " . json_last_error_msg());
++            return new WP_Error(500, "Paxel API JSON Error: " . json_last_error_msg());
++        }
+ 
+-            $wp_file_logger->log("Berhasil melakukan confirm shipment");
+-            return $data['data'];
+-        } catch (\Throwable $th) {
+-            //throw $th;
++        if (isset($data['error']) || !isset($data['status_code']) || $data['status_code'] != 200) {
++            $wp_file_logger->log("[$context] " . print_r($data, true));
++            $message = $data['message'] ?? ($data['error'] ?? 'respon tidak dikenali');
++            return new WP_Error(500, "Paxel API gagal: " . (is_string($message) ? $message : wp_json_encode($message)));
+         }
++
++        $wp_file_logger->log($success_log);
++        return $data;
+     }
+     public static function cancel_shipment($airwaybill_code, $reason)
+     {
++        global $wp_file_logger;
+         try {
+             $base_url =  rtrim(get_option('appapp_paxel_base_url', ''), "/");
+             $apikey = defined('PAXEL_API_KEY') ? PAXEL_API_KEY : false;
+@@ -247,7 +251,7 @@
+                 CURLOPT_RETURNTRANSFER => true,
+                 CURLOPT_ENCODING => '',
+                 CURLOPT_MAXREDIRS => 10,
+-                CURLOPT_TIMEOUT => 0,
++                CURLOPT_TIMEOUT => 30,
+                 CURLOPT_FOLLOWLOCATION => true,
+                 CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+                 CURLOPT_CUSTOMREQUEST => 'POST',
+@@ -257,48 +261,10 @@
+ 
+             $response = curl_exec($curl);
+ 
+-            if (curl_errno($curl)) {
+-                $error_msg = curl_error($curl);
+-                curl_close($curl);
+-                // $wp_file_logger->log("Paxel API Error: " . esc_html($error_msg));
+-                $wp_file_logger->log("Paxel API Error: " . esc_html($error_msg));
+-                return false;
+-            }
+-
+-            $http_status = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+-            curl_close($curl);
+-            if ($http_status !== 200) {
+-                error_log($response);
+-                $wp_file_logger->log("[cancel_shipment]Paxel API gagal (HTTP $http_status).");
+-                return false;
+-            }
+-
+-            $data = json_decode($response, true);
+-
+-
+-
+-            if (json_last_error() !== JSON_ERROR_NONE) {
+-                $wp_file_logger->log("Paxel API JSON Error: " . json_last_error_msg());
+-                return false;
+-            }
+-
+-            if (isset($data['error'])) {
+-                $wp_file_logger->log("Paxel API Error: " . esc_html($data['error']));
+-                return false;
+-            }
+-
+-            if ($data['status_code'] != 200) {
+-                // $wp_file_logger->log("Tidak dapat mengambil harga!");
+-                $wp_file_logger->log($data['message']);
+-                return false;
+-            }
+-
+-            $wp_file_logger->log("Berhasil membatalkan shipment");
+-            return $data['data'];
++            return self::parse_curl_response($curl, $response, 'cancel_shipment', 'Berhasil membatalkan shipment');
+         } catch (\Throwable $th) {
+-            //throw $th;
+             $wp_file_logger->log($th->getMessage());
+-            return false;
++            return new WP_Error(500, $th->getMessage());
+         }
+     }
+     private static function create_signature($inv, $origin_name, $customer_name, $first_item_name)
+@@ -324,7 +290,11 @@
+     $order = wc_get_order($order_id);
+     if (!$order) return false;
+ 
+-    $store_max_pick_time = get_option('store_max_pick_time', '10:00:00');
++    // Disimpan oleh field "Max Pickup Time" (WooCommerce > Settings > General) dalam format HH:MM
++    $store_max_pick_time = get_option('woocommerce_store_max_pick_time', '') ?: '10:00';
++    if (strlen($store_max_pick_time) === 5) {
++        $store_max_pick_time .= ':00';
++    }
+     $time_detail = json_decode($order->get_meta('_paxel_time_detail', true), true);
+ 
+     if (!$time_detail || empty($time_detail)) {
+@@ -424,7 +394,7 @@
+             $order = wc_get_order($order_id);
+ 
+             if (!$order) {
+-                throw new WP_Error(400, 'Order tidak ditemukan!');
++                return new WP_Error(400, 'Order tidak ditemukan!');
+             }
+ 
+             if ($pick_time == null) {
+@@ -465,10 +435,14 @@
+                 $store_phone = "";
+             }
+ 
++            if ($store_phone === "") {
++                return new WP_Error(400, 'Store Phone belum diisi di WooCommerce > Settings > General.');
++            }
++
+             $origin = [
+-                "name"      => get_option('woocommerce_store_name') ?? get_bloginfo('name'), // atau "Gudang"
++                "name"      => get_option('woocommerce_store_name') ?: get_bloginfo('name'), // atau "Gudang"
+                 "email"     => get_option('admin_email'),
+-                "phone"     => "0823712361",
++                "phone"     => $store_phone,
+                 "address"   => trim($store_address . ' ' . $store_address_2),
+                 "note"      => "Warehouse utama",
+                 "province"  => $state_name,  // sudah nama panjang, bukan kode
+@@ -577,7 +551,7 @@
+             }
+ 
+             if (!$first_item) {
+-                throw new WP_Error(400, 'Order tidak memiliki item!');
++                return new WP_Error(400, 'Order tidak memiliki item!');
+             }
+ 
+             $shipment_method = "";
+@@ -637,7 +611,7 @@
+ 
+             // ====== Cek Error ======
+             if (is_wp_error($response)) {
+-				$wp_file_logger->log(wp_json_encode(['payload' => $payload, 'headers' => $headers, 'url' => $base_url . "/shipments", 'error' => $response->get_error_message()]));
++				$wp_file_logger->log(wp_json_encode(['payload' => $payload, 'url' => $base_url . "/shipments", 'error' => $response->get_error_message()]));
+                 //$wp_file_logger->log("Paxel API Error (request): " . $response->get_error_message());
+                 return $response;
+             }
+@@ -648,7 +622,7 @@
+ 
+             if ($code < 200 || $code >= 300) {
+ 
+-				$wp_file_logger->log(wp_json_encode(['payload' => $payload, 'headers' => $headers, 'url' => $base_url . "/shipments", 'error' => $body]));
++				$wp_file_logger->log(wp_json_encode(['payload' => $payload, 'url' => $base_url . "/shipments", 'error' => $body]));
+ 
+                 $wp_file_logger->log("Paxel API Error (response): HTTP $code - $body");
+                 return new WP_Error($code, "Paxel API error: $body");
+diff -ru o/woo-paxel-shipping/class-log-system.php woo-paxel-shipping/class-log-system.php
+--- o/woo-paxel-shipping/class-log-system.php	2026-11-04 14:01:20.785866000 +0700
++++ woo-paxel-shipping/class-log-system.php	2026-11-04 14:01:43.101288300 +0700
+@@ -12,7 +12,21 @@
+         if (!file_exists($this->log_path)) {
+             wp_mkdir_p($this->log_path);
+         }
+-        $this->log_file = $this->log_path . '/system.log';
++        $this->protect_log_dir();
++
++        // Nama file acak (berbasis salt WP) supaya tidak bisa ditebak lewat URL
++        $salt = defined('AUTH_SALT') ? AUTH_SALT : ABSPATH;
++        $this->log_file = $this->log_path . '/system-' . substr(md5('woo-paxel-log' . $salt), 0, 16) . '.log';
++
++        // Pindahkan log lama (system.log, bisa diakses publik) ke file baru
++        $old_log = $this->log_path . '/system.log';
++        if (file_exists($old_log)) {
++            if (!file_exists($this->log_file)) {
++                @rename($old_log, $this->log_file);
++            } elseif (false !== file_put_contents($this->log_file, file_get_contents($old_log), FILE_APPEND)) {
++                @unlink($old_log);
++            }
++        }
+ 
+         // Buat jadwal cron daily jika belum ada
+         if (!wp_next_scheduled('wp_filelogger_daily_truncate')) {
+@@ -26,6 +40,19 @@
+         // add_action('admin_menu', [$this, 'add_admin_menu']);
+     }
+ 
++    // Blokir akses langsung ke folder log (Apache); di Nginx nama file acak di atas yang melindungi
++    private function protect_log_dir()
++    {
++        $htaccess = $this->log_path . '/.htaccess';
++        if (!file_exists($htaccess)) {
++            @file_put_contents($htaccess, "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n");
++        }
++        $index = $this->log_path . '/index.php';
++        if (!file_exists($index)) {
++            @file_put_contents($index, "<?php\n// Silence is golden.\n");
++        }
++    }
++
+     public function log($message)
+     {
+         $date = date('Y-m-d H:i:s');
+diff -ru o/woo-paxel-shipping/woo-paxel-shipping.php woo-paxel-shipping/woo-paxel-shipping.php
+--- o/woo-paxel-shipping/woo-paxel-shipping.php	2026-11-04 14:01:20.688862600 +0700
++++ woo-paxel-shipping/woo-paxel-shipping.php	2026-11-04 14:05:12.724724500 +0700
+@@ -2,7 +2,7 @@
+ /*
+ Plugin Name: Paxel Shipping
+ Description: Tambahan shipping method dari Paxel
+-Version: 1.0.1
++Version: 1.0.2
+ Author: Appapp ID
+ */
+ 
+@@ -118,7 +118,8 @@
+             'length' => 50
+         ]
+     ],
+-    'PAXEL BIG' => [
++    // key harus sama dengan service_name di class-paxelbig-method.php
++    'PAXELBIG' => [
+         'min_weight' => 6000,
+         'max_weight' => 25000,
+         'dimension_min' => [
+@@ -143,6 +144,57 @@
+     return substr($digits, 0, 15);
+ }
+ 
++// Apakah order memakai salah satu shipping method Paxel
++function paxel_order_has_paxel($order)
++{
++    foreach ($order->get_items('shipping') as $shipping_item) {
++        if (strpos($shipping_item->get_method_id(), 'appapp_paxel_') === 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// Status order dari setting (format "wc-processing") → format hook ("processing")
++function paxel_status_option($option)
++{
++    $status = (string) get_option($option, '');
++    return strpos($status, 'wc-') === 0 ? substr($status, 3) : $status;
++}
++
++/**
++ * Batalkan shipment Paxel milik order. Sukses: resi & estimasi dihapus,
++ * shipment_status = cancel, alasan disimpan. Return true atau WP_Error.
++ */
++function paxel_cancel_order_shipment(WC_Order $order, $reason)
++{
++    global $wp_file_logger;
++
++    $airwaybill = $order->get_meta('resi');
++    if (empty($airwaybill)) {
++        return new WP_Error(404, 'Resi paxel tidak ditemukan order ini!');
++    }
++
++    $result = PaxelApi::cancel_shipment($airwaybill, $reason);
++
++    if (is_wp_error($result)) {
++        $order->add_order_note("❌ Paxel API gagal cancel: " . $result->get_error_message());
++        $wp_file_logger->log("[GAGAL CANCEL SHIPMENT][API ERROR] Order #" . $order->get_id() . " " . $result->get_error_message());
++        return $result;
++    }
++
++    $order->delete_meta_data('resi');
++    $order->delete_meta_data('estimated_pickup');
++    $order->delete_meta_data('estimated_arrival');
++    $order->update_meta_data('shipment_status', 'cancel');
++    $order->update_meta_data('cancel_reason', $result['data']['cancellation_reason'] ?? $reason);
++    $order->update_meta_data('_paxel_shipment_status', 'canceled');
++    $order->add_order_note("✅ Paxel: shipment " . $airwaybill . " berhasil dibatalkan. Alasan: " . $reason);
++    $order->save();
++
++    return true;
++}
++
+ 
+ add_action('woocommerce_init', 'appapp_paxel_init');
+ function appapp_paxel_init()
+@@ -353,51 +405,25 @@
+     }
+ }, 10, 2);
+ 
+-add_action('woocommerce_order_status_canceled', function ($order_id) {
+-    $order = wc_get_order($order_id);
+-    if (!$order) return;
++// Order dibatalkan → batalkan juga shipment Paxel-nya (kalau sudah ada resi)
++add_action('woocommerce_order_status_cancelled', function ($order_id, $order = null) {
++    $order = $order instanceof WC_Order ? $order : wc_get_order($order_id);
++    if (!$order || !paxel_order_has_paxel($order) || !$order->get_meta('resi')) return;
+ 
+-    $has_paxel = false;
+-    foreach ($order->get_items('shipping') as $shipping_item) {
+-        $method_id = $shipping_item->get_method_id();
+-        if (strpos($method_id, 'paxel_') === 0) {
+-            $has_paxel = true;
+-            break;
+-        }
+-    }
+-
+-    if (!$has_paxel) {
+-        // skip kalau bukan paxel
+-        return;
+-    }
+-
+-    $airwaybill = $order->get_meta('resi');
+-
+-    $result = PaxelApi::cancel_shipment($airwaybill, "Order toko dibatalkan");
++    $result = paxel_cancel_order_shipment($order, "Order toko dibatalkan");
+     if (is_wp_error($result)) {
+-        $order->add_order_note("❌ Paxel API gagal (manual): " . $result->get_error_message());
+         set_transient('paxel_admin_notice', 'Paxel API gagal: ' . $result->get_error_message(), 10);
+     } else {
+-        $order->add_order_note("✅ Paxel API sukses (manual): Shipment berhasil dibatalkan.");
+-        update_post_meta($order_id, '_paxel_shipment_status', 'canceled');
+         set_transient('paxel_admin_notice', 'Paxel API sukses: Shipment berhasil dibatalkan.', 10);
+-
+-        if ($result['status_code'] == 200) {
+-            $order->update_meta_data('resi', $result['data']['airwaybill_code']);
+-            $order->update_meta_data('cancel_reason', $result['data']['cancellation_reason']);
+-            $order->update_meta_data('shipment_status', 'cancel');
+-        }
+     }
+-
+-    $order->save();
+-});
++}, 10, 2);
+ 
+ add_action('woocommerce_order_status_changed', function ($order_id, $old_status, $new_status, $order) {
+     // Run shipment otomatis
+     global $wp_file_logger;
+ 
+ 
+-    $status_auto_shipped = esc_attr(get_option('appapp_paxel_shipped_auto', ''));
++    $status_auto_shipped = paxel_status_option('appapp_paxel_shipped_auto');
+ 
+     if ($new_status === $status_auto_shipped) {
+ 
+@@ -452,54 +478,23 @@
+ 
+ 
+ 
+-    $status_auto_cancel_shipping = esc_attr(get_option('appapp_paxel_shipping_cancel_auto', ''));
++    $status_auto_cancel_shipping = paxel_status_option('appapp_paxel_shipping_cancel_auto');
+ 
+     if ($new_status === $status_auto_cancel_shipping) {
+ 
+-        $airwaybill = $order->get_meta('resi');
+-
+-        if (!$airwaybill || empty($airwaybill)) {
+-            set_transient('paxel_admin_notice', 'Resi paxel tidak ditemukan order ini!', 10);
+-            $wp_file_logger->log("[GAGAL CANCEL SHIPMENT] Order #" . $order_id . " ini tidak ditemukan resi");
+-            return;
+-        }
+-
+-        // cek shipping method
+-        $has_paxel = false;
+-        foreach ($order->get_items('shipping') as $shipping_item) {
+-            $method_id = $shipping_item->get_method_id();
+-            $wp_file_logger->log("shipping method : " . $method_id);
+-            if (strpos($method_id, 'appapp_paxel_') === 0) {
+-                $has_paxel = true;
+-                break;
+-            }
+-        }
+-
+-        if (!$has_paxel) {
++        if (!paxel_order_has_paxel($order)) {
+             // skip kalau bukan paxel
+             $wp_file_logger->log("[GAGAL CANCEL SHIPMENT] Order #" . $order_id . " ini tidak pakai paxel sbg shipping");
+             return;
+         }
+ 
+-
+-        $result = PaxelApi::cancel_shipment($airwaybill, "Order dibatalkan");
+-
+-        if (is_wp_error($result)) {
+-            $order->add_order_note("❌ Paxel API gagal: " . $result->get_error_message());
+-            $wp_file_logger->log("[GAGAL SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan shippment!");
++        // Bisa sudah dibatalkan oleh hook woocommerce_order_status_cancelled
++        if (!$order->get_meta('resi')) {
++            $wp_file_logger->log("[GAGAL CANCEL SHIPMENT] Order #" . $order_id . " ini tidak ditemukan resi");
+             return;
+         }
+ 
+-        if ($result['status_code'] == 200) {
+-            $order->delete_meta_data('resi');
+-            $order->delete_meta_data('estimated_pickup');
+-            $order->delete_meta_data('estimated_arrival');
+-        } else {
+-            $order->add_order_note("❌ Paxel API gagal: " . $result['message']);
+-            $wp_file_logger->log("[GAGAL SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan shippment!");
+-        }
+-
+-        $order->save();
++        paxel_cancel_order_shipment($order, "Order dibatalkan");
+     }
+ }, 10, 4);
+ 
+@@ -609,6 +604,7 @@
+     if (!current_user_can('manage_woocommerce')) {
+         wp_die(__('Unauthorized', 'your-textdomain'));
+     }
++    check_ajax_referer('paxel_cancel_shipment', 'nonce');
+ 
+     try {
+         global $wp_file_logger;
+@@ -634,42 +630,17 @@
+             return wp_send_json_error(['message' => "Order tidak ditemukan order ini!"], 404);
+         }
+ 
+-        $airwaybill = $order->get_meta('resi');
+-
+-        if (!$airwaybill || $airwaybill == '') {
+-            set_transient('paxel_admin_notice', 'Resi paxel tidak ditemukan order ini!', 30);
+-            // error_log("airwaybill not found");
+-            // return "Resi paxel tidak ditemukan order ini!";
+-            return wp_send_json_error(['message' => "Resi paxel tidak ditemukan order ini!"], 404);
+-        }
+-        $result = PaxelApi::cancel_shipment($airwaybill, $shipping_info);
++        $result = paxel_cancel_order_shipment($order, $shipping_info);
+ 
+         if (is_wp_error($result)) {
+-            $order->add_order_note("❌ Paxel API gagal: " . $result->get_error_message());
+-            $wp_file_logger->log("[GAGAL SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan shippment!");
++            set_transient('paxel_admin_notice', 'Gagal membatalkan shipment: ' . $result->get_error_message(), 30);
+             return wp_send_json_error(['message' => $result->get_error_message()], 500);
+-            // return $result->get_error_message();
+-        }
+-
+-        if ($result['status_code'] == 200) {
+-            $order->delete_meta_data('resi');
+-            $order->delete_meta_data('estimated_pickup');
+-            $order->delete_meta_data('estimated_arrival');
+-            set_transient('paxel_admin_notice', 'Shipment telah dijalankan!', 30);
+-            wp_send_json_success(['message' => "Shipment telah dijalankan!"], 200);
+-        } else {
+-            $order->add_order_note("❌ Paxel API gagal: " . $result['message']);
+-            $wp_file_logger->log("[GAGAL SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan cancel shippment!");
+-            set_transient('paxel_admin_notice', 'Gagal menjalankan shipment!', 30);
+-            return wp_send_json_error(['message' => $result['message']], $result['status_code']);
+         }
+ 
+-        $order->save();
+-
+-        return wp_send_json_success(['message' => "OK"], 200);
+-        // exit;
++        set_transient('paxel_admin_notice', 'Shipment berhasil dibatalkan!', 30);
++        return wp_send_json_success(['message' => "Shipment berhasil dibatalkan!"], 200);
+     } catch (\Throwable $th) {
+-        //throw $th;
++        return wp_send_json_error(['message' => $th->getMessage()], 500);
+     }
+ });
+ 
+@@ -702,9 +673,9 @@
+         $result = PaxelApi::create_shipment($order_id);
+ 
+         if (is_wp_error($result)) {
+-            // $order->add_order_note("❌ Paxel API gagal: " . $result->get_error_message());
+-            $wp_file_logger->log("[GAGAL SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan shippment!");
+-            throw new Error("[GAGAL SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan shippment!", 500);
++            $order->add_order_note("❌ Paxel API gagal: " . $result->get_error_message());
++            $wp_file_logger->log("[GAGAL SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan shippment! " . $result->get_error_message());
++            throw new Error("[GAGAL SHIPMENT] Order #" . $order_id . ": " . $result->get_error_message(), 500);
+         }
+ 
+         if ($result['status_code'] == 200) {
+@@ -814,7 +785,6 @@
+ });
+ 
+ add_filter('manage_woocommerce_page_wc-orders_columns', function ($columns) {
+-    error_log("Manage col");
+     $new_columns = array();
+ 
+ 
+@@ -866,9 +836,8 @@
+ 
+ 
+ add_action('wp_ajax_paxel_confirm_shipment', function () {
+-    if (!current_user_can('manage_woocommerce')) {
+-        wp_die(__('Unauthorized', 'your-textdomain'));
+-    }
++    // Dipanggil dari My Account pembeli (atau admin); kepemilikan order dicek di bawah
++    check_ajax_referer('paxel_confirm_shipment', 'nonce');
+ 
+     try {
+         global $wp_file_logger;
+@@ -895,6 +864,9 @@
+             return wp_send_json_error(['message' => "Order tidak ditemukan order ini!"], 404);
+         }
+ 
++        if (!current_user_can('manage_woocommerce') && (int) $order->get_customer_id() !== get_current_user_id()) {
++            return wp_send_json_error(['message' => "Anda tidak memiliki akses ke order ini!"], 403);
++        }
+ 
+         $result = PaxelApi::confirm_arrival($order_id, $penerima, $hp);
+ 
+@@ -902,28 +874,15 @@
+             $order->add_order_note("❌ Paxel API gagal: " . $result->get_error_message());
+             $wp_file_logger->log("[GAGAL CONFIRM SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan confirm shippment!");
+             return wp_send_json_error(['message' => $result->get_error_message()], 500);
+-            // return $result->get_error_message();
+-        }
+-
+-        if ($result['status_code'] == 200) {
+-            // $order->delete_meta_data('resi');
+-            // $order->delete_meta_data('estimated_pickup');
+-            $order->update_meta_data('arrival', date('d/m/Y'));
+-            set_transient('paxel_admin_notice', 'Shipment telah sampai di customer!', 30);
+-            wp_send_json_success(['message' => "Shipment telah sampai di customer!"], 200);
+-        } else {
+-            $order->add_order_note("❌ Paxel API gagal: " . $result['message']);
+-            $wp_file_logger->log("[GAGAL CONFIRM SHIPMENT][API ERROR] Order #" . $order_id . " gagal melakukan confirm shippment!");
+-            set_transient('paxel_admin_notice', 'Gagal mengkonfirmasi shipment!', 30);
+-            return wp_send_json_error($result, $result['status_code']);
+         }
+ 
++        $order->update_meta_data('arrival', current_time('d/m/Y'));
++        $order->add_order_note("✅ Paxel: paket dikonfirmasi diterima oleh " . $penerima . " (" . $hp . ").");
+         $order->save();
+ 
+-        return wp_send_json_success(['message' => "OK"], 200);
+-        // exit;
++        return wp_send_json_success(['message' => "Shipment telah sampai di customer!"], 200);
+     } catch (\Throwable $th) {
+-        //throw $th;
++        return wp_send_json_error(['message' => $th->getMessage()], 500);
+     }
+ });
+ 
+@@ -957,25 +916,24 @@
+ 
+                             return $.post("' . admin_url('admin-ajax.php') . '", {
+                                 action: "paxel_confirm_shipment",
++                                nonce: "' . wp_create_nonce('paxel_confirm_shipment') . '",
+                                 order_id: orderId,
+                                 penerima: penerima,
+                                 hp: hp
+                             }).then(function(response){
+-                                try {
+-                                    return JSON.parse(response);
+-                                } catch(e) {
+-                                    return { success: false, message: response };
+-                                }
+-                            }).catch(function(err){
+-                                Swal.showValidationMessage("AJAX gagal: " + err.statusText);
++                                return response;
++                            }, function(xhr){
++                                return xhr.responseJSON || { success: false, data: { message: xhr.statusText } };
+                             });
+                         }
+                     }).then((result) => {
+                         if (result.isConfirmed) {
+-                            if (result.value.success) {
+-                                Swal.fire("Berhasil!", result.value.message || "Shipment dikonfirmasi", "success");
++                            var res = result.value || {};
++                            var msg = res.data && res.data.message;
++                            if (res.success) {
++                                Swal.fire("Berhasil!", msg || "Shipment dikonfirmasi", "success").then(function(){ location.reload(); });
+                             } else {
+-                                Swal.fire("Gagal!", result.value.message || "Terjadi error, cek log!", "error");
++                                Swal.fire("Gagal!", msg || "Terjadi error, cek log!", "error");
+                             }
+                         }
+                     });
+@@ -1055,7 +1013,6 @@
+ 
+ add_action('admin_enqueue_scripts', function () {
+     $screen = get_current_screen();
+-    error_log($screen->id);
+     if ($screen && 'woocommerce_page_wc-orders' === $screen->id) {
+         wp_enqueue_script('sweetalert2', 'https://cdn.jsdelivr.net/npm/sweetalert2@11', [], false);
+         wp_add_inline_script('sweetalert2', '
+@@ -1082,24 +1039,24 @@
+                             // Kirim via AJAX
+                             return $.post(ajaxurl, {
+                                 action: "paxel_cancel_shipment",
++                                nonce: "' . wp_create_nonce('paxel_cancel_shipment') . '",
+                                 order_id: orderId,
+                                 shipping_info: reason
+                             }).then(function(response){
+                                 return response;
+-                            }).catch(function(err){
+-                                Swal.showValidationMessage("Gagal kirim: " + err.statusText);
++                            }, function(xhr){
++                                return xhr.responseJSON || { success: false, data: { message: xhr.statusText } };
+                             });
+                         }
+                     }).then((result) => {
+-                        const res = result.value
+-                        
+                         if (result.isConfirmed) {
++                            const res = result.value || {};
++                            const msg = res.data && res.data.message;
+                             if(res.success){
+-                                Swal.fire("Berhasil!", "Respon: " + result.value, "success");
++                                Swal.fire("Berhasil!", msg || "Shipment dibatalkan", "success").then(function(){ location.reload(); });
+                             }else{
+-                                Swal.fire("Gagal!", "Gagal melakukan pembatalan! cek log untuk error!", "error");
++                                Swal.fire("Gagal!", msg || "Gagal melakukan pembatalan! cek log untuk error!", "error");
+                             }
+-                            
+                         }
+                     });
+                 });

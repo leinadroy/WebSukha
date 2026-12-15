@@ -1,0 +1,102 @@
+diff -ru o/jne-shipment/includes/class-jne-order-data.php jne-shipment/includes/class-jne-order-data.php
+--- o/jne-shipment/includes/class-jne-order-data.php	2026-10-29 20:06:03.705763700 +0700
++++ jne-shipment/includes/class-jne-order-data.php	2026-10-29 20:06:37.632587300 +0700
+@@ -141,6 +141,36 @@
+ 	}
+ 
+ 	/**
++	 * Service code of a JNE shipping line created without the rate meta
++	 * (orders from the Sukha app only keep the rate id as method id, e.g.
++	 * "jne_shipment32_ctcyes23"). The rate id ends with
++	 * sanitize_title( service_code ), so the exact code is matched against a
++	 * live tariff for the route; if that fails, the upper-cased suffix is
++	 * returned. Second value: true when matched against the tariff.
++	 *
++	 * @return array( string $service_code, bool $verified )
++	 */
++	public static function service_code_from_rate_id( WC_Order_Item_Shipping $item, $destination, $weight ) {
++		if ( ! preg_match( '/^jne_shipment\d*_([a-z0-9-]+)$/', (string) $item->get_method_id(), $matches ) ) {
++			return array( '', false );
++		}
++		$slug   = $matches[1];
++		$origin = get_option( 'jne_shipment_origin_code', '' );
++
++		if ( $origin && $destination ) {
++			$prices = JNE_Shipment_Api::check_tariff( $origin, $destination, (int) ceil( $weight ), $item->get_order_id() );
++			if ( is_array( $prices ) ) {
++				foreach ( $prices as $price ) {
++					if ( isset( $price['service_code'] ) && sanitize_title( $price['service_code'] ) === $slug ) {
++						return array( (string) $price['service_code'], true );
++					}
++				}
++			}
++		}
++		return array( strtoupper( $slug ), false );
++	}
++
++	/**
+ 	 * Shipping address of the order, falling back to billing for any empty
+ 	 * field (orders from the app often only fill one of them).
+ 	 */
+@@ -209,14 +239,6 @@
+ 			}
+ 		}
+ 
+-		// Service code.
+-		$service        = (string) $order->get_meta( '_jne_service_code' );
+-		$service_source = $service ? (string) $order->get_meta( '_jne_service_source' ) : '';
+-		if ( ! $service && $item && $item->get_meta( 'jne_service_code' ) ) {
+-			$service        = (string) $item->get_meta( 'jne_service_code' );
+-			$service_source = 'checkout';
+-		}
+-
+ 		// Weight: products total unless the admin set it manually.
+ 		if ( 'yes' === $order->get_meta( '_jne_weight_manual' ) && (float) $order->get_meta( '_jne_weight' ) > 0 ) {
+ 			$weight        = self::normalize_weight( $order->get_meta( '_jne_weight' ) );
+@@ -226,6 +248,25 @@
+ 			$weight_source = 'products';
+ 		}
+ 
++		// Service code.
++		$service        = (string) $order->get_meta( '_jne_service_code' );
++		$service_source = $service ? (string) $order->get_meta( '_jne_service_source' ) : '';
++		if ( ! $service && $item && $item->get_meta( 'jne_service_code' ) ) {
++			$service        = (string) $item->get_meta( 'jne_service_code' );
++			$service_source = 'checkout';
++		}
++		if ( ! $service && $item ) {
++			list( $service, $verified ) = self::service_code_from_rate_id( $item, $destination, $weight );
++			$service_source             = $service ? 'checkout' : '';
++			// Save once confirmed by the tariff so the lookup isn't repeated.
++			if ( $verified ) {
++				$order->update_meta_data( '_jne_service_code', $service );
++				$order->update_meta_data( '_jne_service_source', 'checkout' );
++				$order->save();
++				JNE_Shipment_Logger::log( 'debug', 'general', 'Kode layanan JNE diambil dari shipping method order: ' . $service, array(), $order->get_id() );
++			}
++		}
++
+ 		return array(
+ 			'destination_code'       => $destination,
+ 			'destination_source'     => $destination_source,
+diff -ru o/jne-shipment/jne-shipment.php jne-shipment/jne-shipment.php
+--- o/jne-shipment/jne-shipment.php	2026-10-29 20:06:03.224236700 +0700
++++ jne-shipment/jne-shipment.php	2026-10-29 20:06:45.791747100 +0700
+@@ -3,7 +3,7 @@
+  * Plugin Name: JNE Shipment for WooCommerce
+  * Plugin URI: https://appapp.id
+  * Description: Integrasi JNE (Cek Tarif, Tracking, Generate AWB) untuk WooCommerce. Konfigurasi via WooCommerce Settings, log global & per-order, auto update status via cron queue, dan dukungan REST API.
+- * Version: 1.1.7
++ * Version: 1.1.8
+  * Author: Appapp.id
+  * Text Domain: jne-shipment
+  * Domain Path: /languages
+@@ -16,7 +16,7 @@
+ 	exit;
+ }
+ 
+-define( 'JNE_SHIPMENT_VERSION', '1.1.7' );
++define( 'JNE_SHIPMENT_VERSION', '1.1.8' );
+ define( 'JNE_SHIPMENT_FILE', __FILE__ );
+ define( 'JNE_SHIPMENT_PATH', plugin_dir_path( __FILE__ ) );
+ define( 'JNE_SHIPMENT_URL', plugin_dir_url( __FILE__ ) );
